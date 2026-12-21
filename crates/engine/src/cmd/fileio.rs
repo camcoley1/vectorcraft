@@ -39,6 +39,7 @@ mod encode;
 pub mod eps;
 mod export;
 mod freehand;
+mod idml;
 
 /// Maximum input accepted by the FreeHand reader, in bytes.
 pub fn freehand_input_limit() -> usize {

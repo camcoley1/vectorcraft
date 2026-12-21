@@ -618,6 +618,9 @@ pub const FORMATS: &[Format] = &[
     // `.dwt` drawing templates, DWG drawings read as `dwg` is; a template opens as a new untitled
     // document. Exports don't write them.
     reader("dwt", "DWG Template", &["dwt"], "image/vnd.dwg", false),
+    // IDML page-layout packages, read by `idml`: pages as artboards, shapes, groups, layers and
+    // solid colours with their swatches; the rest is listed in the warnings. Never written.
+    reader("idml", "IDML", &["idml"], craft_idml::MIMETYPE, false),
 ];
 
 /// Is `id` a format read as a DWG drawing: `dwg` (also `.dws` files) or a `dwt` template?
@@ -705,6 +708,7 @@ pub const OPEN_EXTS: &[&str] = &[
     "dwg",
     "dws",
     "dwt",
+    "idml",
 ];
 
 /// Extensions in [`OPEN_EXTS`] the packaging declares no type for: Photoshop documents belong to
@@ -713,11 +717,11 @@ pub const OPEN_EXTS: &[&str] = &[
 /// names of PNG, BMP and JPEG files, or the JFIF names `.jfif`, `.jfi` and `.jif` of JPEG files
 /// (File › Open and Place still read them all). On Linux the desktop entry's EPS and JPEG types
 /// (shared-mime-info's) also cover `.epsf` and `.jpe`, so file managers offer VectorCraft for them.
-/// The packaging declares no type for PICT pictures, CGM files or layered raster `.pcraft` documents
-/// either.
+/// The packaging declares no type for PICT pictures, CGM files, layered raster `.pcraft` documents
+/// or IDML packages either.
 pub const UNASSOCIATED_EXTS: &[&str] = &[
     "psd", "pdd", "psb", "epsf", "ps", "pns", "dib", "rle", "jpe", "jfif", "jfi", "jif", "tga", "vda", "icb", "vst", "pcx", "pxr", "jpf", "jpx",
-    "jp2", "j2k", "j2c", "jpc", "heic", "heif", "jxl", "cdr", "cdt", "cmx", "pct", "pic", "pict", "cgm", "pcraft",
+    "jp2", "j2k", "j2c", "jpc", "heic", "heif", "jxl", "cdr", "cdt", "cmx", "pct", "pic", "pict", "cgm", "pcraft", "idml",
 ];
 
 /// The extension that picks each writable format when exporting (the format's first; PNG-8 shares
@@ -838,6 +842,7 @@ pub const PLACE_EXTS: &[&str] = &[
     "dwg",
     "dws",
     "dwt",
+    "idml",
     "txt",
     "rtf",
     "docx",

@@ -23,6 +23,8 @@ craft-vectorcraft-format = { git = "https://github.com/storytold/craft-libs", re
 craft-gzip = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc" }
 # `.pcraft` documents: their manifest, full-size composite, preview, layer pixels and ICC profile.
 craft-doc = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", features = ["pcraft-pixels"] }
+# IDML packages: the ZIP container, designmap includes and the typed layout model.
+craft-idml = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc" }
 # Native Affinity documents (craft-libs#914).
 craft-affinity = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc" }
 # Bounded CDR (v1-v27) and CMX (32-bit) reader (craft-libs#778).

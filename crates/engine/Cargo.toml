@@ -63,6 +63,8 @@ vectorcraft-plugins = { workspace = true }
 vectorcraft-affinity = { workspace = true }
 vectorcraft-freehand = { workspace = true }
 craft-cdr = { workspace = true }
+# IDML packages opened and placed (cmd/fileio/idml.rs).
+craft-idml = { workspace = true }
 # `.pcraft` documents opened and placed as images (cmd/fileio/pcraftread.rs).
 craft-doc = { workspace = true }
 vectorcraft-scriptcheck = { workspace = true }

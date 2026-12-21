@@ -137,6 +137,9 @@ fn detect_with(name: &str, bytes: &[u8], drawing: fn(&[u8]) -> bool) -> Option<&
     if super::cdr::is_cmx(bytes) {
         return format("cmx");
     }
+    if super::idml::is_idml(bytes) {
+        return format("idml");
+    }
     if vectorcraft_format::sniff(bytes) {
         // A template keeps its meaning from the extension, like .ait.
         return by_name.filter(|f| f.id == "template").or_else(|| format("vectorcraft"));
@@ -1076,6 +1079,10 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
         }
         "cmx" => {
             let (doc, warnings) = super::cdr::import_cmx(bytes)?;
+            (doc, warnings, false)
+        }
+        "idml" => {
+            let (doc, warnings) = super::idml::import(bytes)?;
             (doc, warnings, false)
         }
         // A PSD or PSB file's layers become layers (`layers`, default on); without layers, or with
