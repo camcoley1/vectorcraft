@@ -166,7 +166,11 @@ enum Resolved {
     None,
     /// A solid colour at full strength, the name of the document swatch it links to (unnamed
     /// colours link to none) and the tint (0 to 1).
-    Solid { color: Color, swatch: Option<String>, tint: f32 },
+    Solid {
+        color: Color,
+        swatch: Option<String>,
+        tint: f32,
+    },
     Gradient,
     MixedInk,
 }
@@ -246,7 +250,8 @@ impl Builder {
         let placed = self.place_pages(&spreads);
         let (w, h) = placed.pages.first().map_or_else(|| fallback_page(top), |p| (p.rect.width(), p.rect.height()));
         self.doc = Document::new_with_mode(w, h, color_mode(&self.swatches));
-        self.doc.artboards = placed
+        // Without pages the new document's one artboard, of the package's page size, stays.
+        let artboards: Vec<Artboard> = placed
             .pages
             .iter()
             .enumerate()
@@ -263,8 +268,8 @@ impl Builder {
                 guide_label: None,
             })
             .collect();
-        if placed.pages.is_empty() {
-            self.doc.artboards.truncate(1);
+        if !artboards.is_empty() {
+            self.doc.artboards = artboards;
         }
         self.add_swatches();
         self.read_layers(top);
@@ -325,7 +330,11 @@ impl Builder {
                     continue;
                 }
                 kept += 1;
-                let name = p.values.name().filter(|n| !n.is_empty() && !n.starts_with("$ID/")).map_or_else(|| format!("Page {kept}"), |n| format!("Page {n}"));
+                let name = p
+                    .values
+                    .name()
+                    .filter(|n| !n.is_empty() && !n.starts_with("$ID/"))
+                    .map_or_else(|| format!("Page {kept}"), |n| format!("Page {n}"));
                 pages.push((rect, name));
             }
             per_spread.push(pages);
@@ -481,7 +490,11 @@ impl Builder {
         let mut graphics = it.graphics().count();
         while let Some(i) = stack.pop() {
             graphics += i.graphics().count();
-            if i.kind == ItemKind::TextFrame { text += 1 } else { other += 1 }
+            if i.kind == ItemKind::TextFrame {
+                text += 1
+            } else {
+                other += 1
+            }
             stack.extend(i.items());
         }
         self.lose(Loss::TextFrames, text);

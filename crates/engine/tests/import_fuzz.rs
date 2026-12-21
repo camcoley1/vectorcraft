@@ -13,6 +13,7 @@
 //! (mutated object streams, archives and indexed PNG previews, hostile image dimensions), nor
 //! `.cdr` drawings (mutated and cut short, plain, compressed and packaged, opened and placed),
 //! nor `.cmx` files (mutated, cut short and garbage after the header, opened and placed),
+//! nor IDML packages (mutated and cut short packages and spread parts, opened and placed),
 //! nor layered raster `.pcraft` documents (mutated and cut short archives and manifests, opened and placed),
 //! nor the font files a folder search reads (damaged fonts, collections whose headers give any count of
 //! faces), nor scripts written for the reference app checked without running them (garbage,
@@ -517,6 +518,76 @@ proptest! {
             let _ = no_panic(s.execute("file.place", &p));
         });
         prop_assert!(r.is_ok(), "CMX placement panicked: {:?}", r.err());
+    }
+}
+
+// ---------- IDML packages ----------
+
+/// A spread part of one page with a group, a rectangle, an oval-like curve, a compound path and a
+/// text frame, written here.
+const IDML_SPREAD: &str = r#"<idPkg:Spread xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging" DOMVersion="16.0"><Spread Self="s1" ItemTransform="1 0 0 1 0 0"><Page Self="p1" Name="1" GeometricBounds="0 0 200 300" ItemTransform="1 0 0 1 -150 -100"/><Group Self="g1" ItemTransform="2 0 0 2 0 0" ItemLayer="l1"><Rectangle Self="r1" FillColor="Color/u1" StrokeColor="Tint/u2" StrokeWeight="3" ItemTransform="0 1 -1 0 5 5"><Properties><PathGeometry><GeometryPathType PathOpen="false"><PathPointArray><PathPointType Anchor="0 0" LeftDirection="0 0" RightDirection="0 0"/><PathPointType Anchor="0 20" LeftDirection="0 20" RightDirection="0 20"/><PathPointType Anchor="30 20" LeftDirection="30 20" RightDirection="30 20"/><PathPointType Anchor="30 0" LeftDirection="30 0" RightDirection="30 0"/></PathPointArray></GeometryPathType></PathGeometry></Properties></Rectangle><Oval Self="o1" FillColor="Color/u1"><Properties><PathGeometry><GeometryPathType PathOpen="false"><PathPointArray><PathPointType Anchor="0 -10" LeftDirection="-5 -10" RightDirection="5 -10"/><PathPointType Anchor="10 0" LeftDirection="10 -5" RightDirection="10 5"/><PathPointType Anchor="0 10" LeftDirection="5 10" RightDirection="-5 10"/></PathPointArray></GeometryPathType><GeometryPathType PathOpen="true"><PathPointArray><PathPointType Anchor="1 1"/><PathPointType Anchor="2 2"/></PathPointArray></GeometryPathType></PathGeometry></Properties><Image Self="i1"/></Oval></Group><TextFrame Self="t1" ParentStory="st1"/></Spread></idPkg:Spread>"#;
+
+/// An IDML package around `spread` (a spread part), with two colours, a tint and two layers.
+fn idml_package(spread: &[u8]) -> Vec<u8> {
+    let graphic = br#"<idPkg:Graphic xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging" DOMVersion="16.0"><Color Self="Color/u1" Model="Process" Space="CMYK" ColorValue="0 100 100 0" Name="Red"/><Tint Self="Tint/u2" BaseColor="Color/u1" TintValue="30"/><Swatch Self="Swatch/None" Name="None"/></idPkg:Graphic>"#;
+    let designmap = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Document xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging" DOMVersion="16.0"><idPkg:Graphic src="Resources/Graphic.xml"/><Layer Self="l0" Name="Back"/><Layer Self="l1" Name="Front" Visible="false"/><idPkg:Spread src="Spreads/Spread_s1.xml"/></Document>"#;
+    craft_idml::write_package(&[
+        ("designmap.xml", designmap.as_slice()),
+        ("Resources/Graphic.xml", graphic.as_slice()),
+        ("Spreads/Spread_s1.xml", spread),
+    ])
+    .unwrap()
+}
+
+fn idml_survives(what: &str, bytes: &[u8]) -> Result<(), TestCaseError> {
+    survive(what, || vectorcraft_engine::cmd::fileio::load("x.idml", bytes).ok().map(|l| l.doc))?;
+    let r = catch_quiet(|| {
+        let mut s = vectorcraft_engine::Session::new();
+        s.execute("file.new", &json!({"width":100,"height":100})).unwrap();
+        let p = json!({"name":"x.idml", "dataBase64":vectorcraft_format::base64_encode(bytes)});
+        let _ = no_panic(s.execute("file.place", &p));
+    });
+    prop_assert!(r.is_ok(), "{what} placement panicked: {:?}", r.err());
+    Ok(())
+}
+
+#[test]
+fn the_idml_sample_opens_with_its_art() {
+    let l = vectorcraft_engine::cmd::fileio::load("x.idml", &idml_package(IDML_SPREAD.as_bytes())).unwrap();
+    assert_eq!(l.format.id, "idml");
+    assert_eq!(l.doc.layers.len(), 2);
+    assert!(l.doc.layers[1].children().is_some_and(|c| !c.is_empty()), "the group reached its layer");
+    assert!(!l.warnings.is_empty(), "the text frame and the image are counted");
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    #[test]
+    fn idml_mutated_packages_render_and_export(
+        cut in prop::option::of(30usize..4096),
+        edits in prop::collection::vec((0usize..8192, any::<u8>()), 0..24),
+    ) {
+        let mut bytes = idml_package(IDML_SPREAD.as_bytes());
+        let n = bytes.len();
+        for (at, b) in edits { bytes[at % n] = b; }
+        if let Some(cut) = cut {
+            bytes.truncate(cut);
+        }
+        idml_survives("IDML package", &bytes)?;
+    }
+
+    #[test]
+    fn idml_mutated_spreads_render_and_export(
+        cut in prop::option::of(0usize..IDML_SPREAD.len()),
+        edits in prop::collection::vec((0usize..IDML_SPREAD.len(), prop::sample::select(vec![b'0', b'-', b'9', b'e', b'.', b' ', b'"', b'<', b'/', b'x'])), 0..16),
+    ) {
+        let mut spread = IDML_SPREAD.as_bytes().to_vec();
+        for (at, b) in edits { spread[at] = b; }
+        if let Some(cut) = cut {
+            spread.truncate(cut);
+        }
+        idml_survives("IDML spread", &idml_package(&spread))?;
     }
 }
 

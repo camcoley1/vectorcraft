@@ -238,6 +238,8 @@ mod tests_cmx;
 #[cfg(test)]
 mod tests_freehand;
 #[cfg(test)]
+mod tests_idml;
+#[cfg(test)]
 mod tests_pdf;
 #[cfg(test)]
 mod tests_pdfcolor;
