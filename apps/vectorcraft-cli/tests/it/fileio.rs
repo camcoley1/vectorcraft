@@ -473,3 +473,22 @@ fn a_dwg_worker_with_a_time_limit_exits_when_the_time_is_up() {
         assert!(out.stdout.is_empty(), "{} bytes written", out.stdout.len());
     }
 }
+
+/// `convert` to a `.json` name writes a Lottie still of the first artboard, and its result names
+/// what the file left out.
+#[test]
+fn convert_to_json_writes_a_lottie_still_with_its_losses() {
+    let svg = tmp("lottie.svg");
+    std::fs::write(
+        &svg,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect x="5" y="5" width="40" height="20" fill="#ff0000"/><text x="5" y="50">Hi</text></svg>"#,
+    )
+    .unwrap();
+    let out = tmp("lottie.json");
+    let r: Value = serde_json::from_str(&ok(&["convert", &svg, &out])).unwrap();
+    let file: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+    assert_eq!((file["w"].as_f64(), file["h"].as_f64(), file["ip"].as_f64(), file["op"].as_f64()), (Some(90.0), Some(60.0), Some(0.0), Some(1.0)));
+    assert!(file["layers"].as_array().is_some_and(|l| !l.is_empty()), "{file}");
+    let warnings = r["warnings"].as_array().unwrap();
+    assert!(warnings.iter().any(|w| w.as_str().unwrap().starts_with("Type not converted to outlines left out")), "{r}");
+}

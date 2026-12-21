@@ -1,6 +1,6 @@
 use super::super::unique_name;
 use super::{
-    Result, Session, TEMPLATE_FORMATS, UNSUPPORTED, Unsupported, Value, bad, cmx, dxf, eps, hpgl, json, metafile, native, pdf, screens, svg, text,
+    Result, Session, TEMPLATE_FORMATS, UNSUPPORTED, Unsupported, Value, bad, cmx, dxf, eps, hpgl, json, lottie, metafile, native, pdf, screens, svg, text,
     unsupported,
 };
 
@@ -618,6 +618,9 @@ pub const FORMATS: &[Format] = &[
     // `.dwt` drawing templates, DWG drawings read as `dwg` is; a template opens as a new untitled
     // document. Exports don't write them.
     reader("dwt", "DWG Template", &["dwt"], "image/vnd.dwg", false),
+    // Lottie (Bodymovin JSON), written by `lottie`: one artboard as a one-frame composition, what
+    // it can't hold in the warnings. Never read.
+    Format { id: "lottie", label: "Lottie", extensions: &["json"], mime: "application/json", read: false, write: true, raster: false, options: lottie::OPTIONS },
 ];
 
 /// Is `id` a format read as a DWG drawing: `dwg` (also `.dws` files) or a `dwt` template?

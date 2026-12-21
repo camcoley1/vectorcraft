@@ -29,6 +29,8 @@ craft-affinity = { git = "https://github.com/storytold/craft-libs", rev = "48083
 craft-cdr = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc" }
 # SVG parsing, limits, SVGZ and writer (craft-libs#778).
 craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", features = ["tree"] }
+# Lottie (Bodymovin JSON) document model and writer, for Lottie export.
+craft-lottie = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc" }
 craft-mime = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc" }
 # Digits typed in any script in numeric fields (`vectorcraft_doc::units`).
 craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc" }

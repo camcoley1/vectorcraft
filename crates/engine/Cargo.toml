@@ -69,6 +69,8 @@ vectorcraft-scriptcheck = { workspace = true }
 vectorcraft-js = { workspace = true }
 # The commands' parameter schemas (schemas.rs).
 vectorcraft-apischema = { workspace = true }
+# Lottie export (cmd/fileio/lottie.rs).
+craft-lottie = { workspace = true }
 image = { workspace = true }
 craft-image-codecs = { workspace = true }
 craft-psd = { workspace = true }
