@@ -783,3 +783,53 @@ fn a_package_without_pages_keeps_one_artboard() {
     assert_eq!(doc.artboards.len(), 1);
     assert!(doc.artboards[0].rect.width() > 1.0 && doc.artboards[0].rect.height() > 1.0);
 }
+
+// ---------- a package another writer made ----------
+
+/// A package DesignCraft's IDML exporter wrote (`tests/fixtures/idml`, see ASSETS.md): three
+/// facing pages, two layers, three colour swatches, a rectangle, an oval, a hexagon and a group.
+/// Each shape lands on its page where DesignCraft drew it, relative to the page's corner.
+#[test]
+fn a_package_designcraft_wrote_opens_with_its_pages_layers_and_shapes() {
+    let bytes = include_bytes!("../../../tests/fixtures/idml/designcraft-facing.idml");
+    let (s, r) = open(bytes);
+    assert_eq!(r["format"], "idml");
+    let doc = &s.doc().unwrap().doc;
+    let pages: Vec<Rect> = doc.artboards.iter().map(|a| a.rect).collect();
+    assert_eq!(pages.len(), 3);
+    for p in &pages {
+        assert!((p.width() - 612.0).abs() < 1e-9 && (p.height() - 792.0).abs() < 1e-9, "{p:?}");
+    }
+    // Page 1 alone right of the spine; pages 2 and 3 either side of it, one spread lower.
+    assert!((pages[0].x0 - pages[2].x0).abs() < 1e-9 && (pages[1].x1 - pages[2].x0).abs() < 1e-9);
+    assert!(pages[1].y0 > pages[0].y1 && (pages[1].y0 - pages[2].y0).abs() < 1e-9);
+    let names: Vec<_> = doc.layers.iter().map(|l| l.name.clone().unwrap()).collect();
+    assert_eq!(names, ["Layer 1", "Front art"], "bottom to top");
+    assert!(doc.layers[1].locked && !doc.layers[0].locked);
+    let named = |name: &str| all(&doc.layers).into_iter().find(|n| n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("{name}"));
+    let on = |n: &Node, page: Rect| {
+        let b = if matches!(n.kind, NodeKind::Path { .. }) {
+            bounds(n)
+        } else {
+            n.children().unwrap().iter().map(|c| bounds(c)).reduce(|a, b| a.union(b)).unwrap()
+        };
+        b - kurbo::Vec2::new(page.x0, page.y0)
+    };
+    assert!(close(on(&named("Ocean box"), pages[0]), Rect::new(50.0, 60.0, 250.0, 160.0)), "{:?}", on(&named("Ocean box"), pages[0]));
+    assert!(close(on(&named("Leaf oval"), pages[0]), Rect::new(100.0, 300.0, 200.0, 380.0)));
+    let hex = on(&named("Signal hexagon"), pages[1]).center();
+    assert!((hex.x - 150.0).abs() < 1e-6 && (hex.y - 200.0).abs() < 1e-6, "{hex:?}");
+    let pair = named("Pair");
+    assert!(matches!(pair.kind, NodeKind::Group { .. }) && pair.children().unwrap().len() == 2);
+    assert!(close(on(&pair, pages[2]), Rect::new(40.0, 400.0, 260.0, 450.0)), "{:?}", on(&pair, pages[2]));
+    // Its swatches, the spot one a spot swatch, and the oval on the front layer.
+    let signal = doc.swatches.iter().find(|w| w.name == "Signal").unwrap();
+    assert!(signal.spot);
+    assert!(doc.swatches.iter().any(|w| w.name == "Leaf"));
+    assert!(doc.layers[1].children().unwrap().iter().any(|n| n.name.as_deref() == Some("Leaf oval")));
+    match fill(&named("Ocean box")) {
+        Some(Paint::Solid { color, swatch: Some(_), .. }) => assert_eq!(*color, Color::cmyk(1.0, 0.2, 0.0, 0.1)),
+        other => panic!("{other:?}"),
+    }
+    assert!(stroke(&named("Ocean box")).is_none(), "a None stroke draws nothing whatever its weight");
+}
