@@ -294,9 +294,9 @@ fn number(layers: &mut [Layer]) {
 /// Art as it is written: a shape item for a shape layer, or a layer of its own.
 enum Out {
     /// A shape item, in the coordinates of the transform it was made under.
-    Shape(Shape),
+    Shape(Box<Shape>),
     /// A whole layer, in the coordinates of the composition.
-    Layer(Layer),
+    Layer(Box<Layer>),
 }
 
 struct Builder<'a> {
@@ -425,7 +425,7 @@ pub fn mask_modes(parts: &[Bezier], rule: FillRule) -> Vec<(usize, bool)> {
         let around: i32 = inside.iter().map(|j| dirs[*j]).sum();
         let (filled_in, filled_out) = match rule {
             FillRule::NonZero => (around + dirs[i] != 0, around != 0),
-            FillRule::EvenOdd => (inside.len() % 2 == 0, inside.len() % 2 == 1),
+            FillRule::EvenOdd => (inside.len().is_multiple_of(2), !inside.len().is_multiple_of(2)),
         };
         found.push((inside.len(), i, filled_in, filled_out));
     }
@@ -516,9 +516,9 @@ impl<'a> Builder<'a> {
         let mut layers = Vec::new();
         for o in out {
             match o {
-                Out::Layer(l) => layers.push(l),
+                Out::Layer(l) => layers.push(*l),
                 Out::Shape(s) => {
-                    let l = self.layer(n.name.clone(), !n.visible, transform(root, 1.0), LayerContent::Shape(vec![s]));
+                    let l = self.layer(n.name.clone(), !n.visible, transform(root, 1.0), LayerContent::Shape(vec![*s]));
                     layers.push(l);
                 }
             }
@@ -626,9 +626,9 @@ impl<'a> Builder<'a> {
         }
         let layered = masks.is_some() || n.blend != BlendMode::Normal || outs.iter().any(|o| matches!(o, Out::Layer(_)));
         if !layered {
-            let mut items: Vec<Shape> = outs.into_iter().filter_map(|o| if let Out::Shape(s) = o { Some(s) } else { None }).collect();
+            let mut items: Vec<Shape> = outs.into_iter().filter_map(|o| if let Out::Shape(s) = o { Some(*s) } else { None }).collect();
             items.reverse();
-            return Out::Shape(self.group(n, items, xf, f64::from(n.opacity)));
+            return Out::Shape(Box::new(self.group(n, items, xf, f64::from(n.opacity))));
         }
         let mut layers = self.batch(outs, inner);
         number(&mut layers);
@@ -642,7 +642,7 @@ impl<'a> Builder<'a> {
             l.has_mask = Some(true);
             l.masks = Some(masks);
         }
-        Out::Layer(l)
+        Out::Layer(Box::new(l))
     }
 
     /// Outputs in paint order as the layers of a composition, the topmost first: each run of
@@ -652,10 +652,10 @@ impl<'a> Builder<'a> {
         let mut run: Vec<Shape> = Vec::new();
         for o in outs {
             match o {
-                Out::Shape(s) => run.push(s),
+                Out::Shape(s) => run.push(*s),
                 Out::Layer(l) => {
                     self.flush(&mut run, &mut layers, ctx);
-                    layers.push(l);
+                    layers.push(*l);
                 }
             }
         }
@@ -777,11 +777,11 @@ impl<'a> Builder<'a> {
         }
         let g = self.group(n, items, Affine::IDENTITY, f64::from(n.opacity));
         match blend_mode(n.blend) {
-            None => vec![Out::Shape(g)],
+            None => vec![Out::Shape(Box::new(g))],
             Some(bm) => {
                 let mut l = self.layer(None, false, transform(ctx, 1.0), LayerContent::Shape(vec![g]));
                 l.blend_mode = Some(bm);
-                vec![Out::Layer(l)]
+                vec![Out::Layer(Box::new(l))]
             }
         }
     }
@@ -891,7 +891,7 @@ impl<'a> Builder<'a> {
             self.lose(Loss::AlignedDashes);
         }
         let mut pattern = dash.pattern.clone();
-        if pattern.len() % 2 == 1 {
+        if !pattern.len().is_multiple_of(2) {
             pattern.extend_from_within(..);
         }
         let entry = |kind: &str, name: &str, v: f64| LottieDash {
@@ -901,7 +901,7 @@ impl<'a> Builder<'a> {
             ..Default::default()
         };
         let mut out: Vec<LottieDash> =
-            pattern.iter().enumerate().map(|(i, v)| if i % 2 == 0 { entry("d", "dash", *v) } else { entry("g", "gap", *v) }).collect();
+            pattern.iter().enumerate().map(|(i, v)| if i.is_multiple_of(2) { entry("d", "dash", *v) } else { entry("g", "gap", *v) }).collect();
         out.push(entry("o", "offset", dash.offset));
         Some(out)
     }
@@ -980,7 +980,7 @@ impl<'a> Builder<'a> {
         };
         let mut l = self.layer(n.name.clone(), !n.visible, transform(ctx * im.xf, f64::from(n.opacity)), LayerContent::Image(Some(id)));
         l.blend_mode = blend_mode(n.blend).or(Some(0));
-        vec![Out::Layer(l)]
+        vec![Out::Layer(Box::new(l))]
     }
 
     /// Embeds `im`'s picture, within the limits; its asset id.
