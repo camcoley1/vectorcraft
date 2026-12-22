@@ -1,10 +1,11 @@
-//! IDML packages (`.idml`), first part: spreads and their pages as artboards, rectangles, ovals,
-//! polygons, lines and paths (compound ones too), groups, the solid fills and strokes they paint
-//! with their swatches, and the document's layers, read through `craft-idml` and mapped to
-//! editable VectorCraft art.
+//! IDML packages (`.idml`): spreads and their pages as artboards, rectangles, ovals, polygons,
+//! lines and paths (compound ones too), groups, the solid fills and strokes they paint with their
+//! swatches, and the document's layers, read through `craft-idml` and mapped to editable
+//! VectorCraft art; text frames as area type with their stories, threaded frames as threaded
+//! type, with the paragraph and character basics ([`text`]).
 //!
-//! What this part does not read yet (text, placed graphics, gradients, effects, items of parent
-//! pages, …) is counted by kind and listed in the warnings, one line per kind ([`Loss`]), so
+//! What the import does not read yet (placed graphics, gradients, effects, items of parent
+//! pages, tables, …) is counted by kind and listed in the warnings, one line per kind ([`Loss`]), so
 //! nothing is left out without a word. Linked files are never opened: a placed graphic is only
 //! counted.
 //!
@@ -30,6 +31,8 @@ use vectorcraft_doc::{Artboard, ColorMode, Document, LayerColor, Node, NodeKind}
 
 use super::load::err;
 use crate::Result;
+
+mod text;
 
 /// The largest package read, in bytes. A page-layout package of art without its images is far
 /// smaller; the parts are read within [`LIMITS`] besides.
@@ -66,6 +69,22 @@ const MAX_SCAN: usize = 100_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Loss {
     TextFrames,
+    MissingStories,
+    UnplacedStories,
+    BrokenThreads,
+    FrameOptions,
+    TextOnPath,
+    TextWrap,
+    SpecialCharacters,
+    Footnotes,
+    TrackedChanges,
+    Hyperlinks,
+    XmlTags,
+    TextVariables,
+    Markers,
+    ParagraphFeatures,
+    BindingAlignment,
+    CharacterFeatures,
     Tables,
     Graphics,
     AnchoredItems,
@@ -93,7 +112,35 @@ impl Loss {
     /// The warning line for `n` of this kind.
     fn line(self, n: usize) -> String {
         match self {
-            Loss::TextFrames => format!("IDML text frames were left out ({n}): text is not imported yet"),
+            Loss::TextFrames => format!("IDML text frames inside left-out items were left out with their text ({n})"),
+            Loss::MissingStories => format!("IDML text frames whose story the package lacks were opened empty ({n})"),
+            Loss::UnplacedStories => format!("IDML stories that no text frame shows were left out ({n})"),
+            Loss::BrokenThreads => {
+                format!("IDML threaded text frames whose links did not agree were threaded in page order ({n} stories)")
+            }
+            Loss::FrameOptions => format!(
+                "IDML text frame options VectorCraft does not have were left out: uneven insets (the smallest was used), auto-sizing, fixed, flexible or balanced columns, column rules, ignoring text wrap ({n} frames)"
+            ),
+            Loss::TextOnPath => format!("IDML type on a path was left out ({n})"),
+            Loss::TextWrap => format!("IDML text wrap around items was left out ({n})"),
+            Loss::SpecialCharacters => {
+                format!("IDML special characters (page numbers, section markers, indent-to-here and others) were left out of the text ({n})")
+            }
+            Loss::Footnotes => format!("IDML footnotes, endnotes and notes were left out of the text ({n})"),
+            Loss::TrackedChanges => format!("IDML tracked changes were opened as accepted: deleted text left out, added text kept ({n})"),
+            Loss::Hyperlinks => format!("IDML hyperlinks and cross-references in text were opened as plain text ({n})"),
+            Loss::XmlTags => format!("IDML XML structure tags in text were left out; their text was kept ({n})"),
+            Loss::TextVariables => format!("IDML text variables were opened as the text they last showed ({n})"),
+            Loss::Markers => format!("IDML index markers, bookmarks and hyperlink destinations in text were left out ({n})"),
+            Loss::ParagraphFeatures => format!(
+                "IDML drop caps, paragraph rules, shading and borders, bullets and numbering, tab stops and nested or GREP styles were left out ({n} paragraph ranges)"
+            ),
+            Loss::BindingAlignment => {
+                format!("IDML alignment toward or away from the spine was opened as left or right alignment ({n} paragraph ranges)")
+            }
+            Loss::CharacterFeatures => {
+                format!("IDML small caps, skew and OpenType positions were left out ({n} character ranges)")
+            }
             Loss::Tables => format!("IDML tables were left out with their text ({n})"),
             Loss::Graphics => format!("IDML placed images and graphics were left out ({n}); their frames were kept"),
             Loss::AnchoredItems => format!("IDML page items anchored in text were left out with the text ({n})"),
@@ -154,9 +201,17 @@ pub(crate) fn import_with(bytes: &[u8], caps: Caps) -> Result<(Document, Vec<Str
     let mut warnings: Vec<String> = package_doc.warnings.clone();
     warnings.extend(b.losses.iter().map(|(k, n)| k.line(*n)));
     warnings.extend(b.other_kinds.iter().map(|(k, n)| format!("IDML page items of kind {k} were left out ({n})")));
+    warnings.extend(b.text.other_content.iter().map(|(k, n)| format!("IDML text content of kind {k} was left out ({n})")));
+    warnings.extend(text::missing_font_note(&doc));
     let mut doc = doc;
     doc.limit_depth_noting(&mut warnings);
     Ok((doc, warnings))
+}
+
+/// The warning for IDML text that does not fit its frames once the threads have flowed
+/// ([`text::overflow_note`]); `None` when it all fits.
+pub(super) fn overflow_note(doc: &Document) -> Option<String> {
+    text::overflow_note(doc)
 }
 
 /// A colour of the package, resolved.
@@ -210,6 +265,8 @@ pub(crate) struct Builder {
     layers: Vec<LayerOut>,
     items_left: usize,
     points_left: usize,
+    /// Text frames, stories and threads ([`text`]).
+    text: text::TextState,
 }
 
 impl Builder {
@@ -235,6 +292,7 @@ impl Builder {
             layers: Vec::new(),
             items_left: caps.items,
             points_left: caps.points,
+            text: text::TextState::new(top),
         }
     }
 
@@ -273,6 +331,8 @@ impl Builder {
         }
         self.add_swatches();
         self.read_layers(top);
+        self.find_frames(&spreads, &masters, top);
+        self.read_stories(top);
         for (spread, offset) in spreads.iter().zip(&placed.offsets) {
             let to_doc = Affine::translate(*offset);
             for item in spread.items() {
@@ -291,7 +351,9 @@ impl Builder {
             self.lose(Loss::ParentItems, n);
         }
         self.count_tables(top);
+        let threads = self.threads();
         let mut doc = std::mem::replace(&mut self.doc, Document::new(1.0, 1.0));
+        doc.text_threads = threads;
         let layers = std::mem::take(&mut self.layers);
         doc.layers = layers
             .into_iter()
@@ -460,11 +522,7 @@ impl Builder {
                 Node::new(self.doc.alloc_id(), NodeKind::Group { children, clip: false })
             }
             ItemKind::Rectangle | ItemKind::Oval | ItemKind::Polygon | ItemKind::GraphicLine => self.shape(it, m, depth)?,
-            ItemKind::TextFrame => {
-                self.lose(Loss::TextFrames, 1);
-                self.count_nested(it);
-                return None;
-            }
+            ItemKind::TextFrame => self.text_frame(it, m)?,
             ItemKind::Button | ItemKind::EPSText | ItemKind::Other(_) => {
                 *self.other_kinds.entry(it.kind.name().to_string()).or_insert(0) += 1;
                 self.count_nested(it);
@@ -479,6 +537,11 @@ impl Builder {
         }
         if it.children.iter().any(|c| matches!(c, ItemChild::Other(e) if has_effects(e))) {
             self.lose(Loss::Effects, 1);
+        }
+        let paths = it.children.iter().filter(|c| matches!(c, ItemChild::Other(e) if e.local() == "TextPath")).count();
+        self.lose(Loss::TextOnPath, paths);
+        if it.other("TextWrapPreference").and_then(|w| w.attr("TextWrapMode")).is_some_and(|m| m != "None") {
+            self.lose(Loss::TextWrap, 1);
         }
         Some(Arc::new(node))
     }
@@ -521,6 +584,26 @@ impl Builder {
             self.lose(Loss::Damaged, 1);
             return None;
         }
+        let items = self.paint_items(it);
+        let graphics = it.graphics().count();
+        self.lose(Loss::Graphics, graphics);
+        let rule = FillRule::NonZero;
+        let inside: Vec<&PageItem> = it.items().collect();
+        let mut n = Node::new(self.doc.alloc_id(), NodeKind::Path { path, rule, live: None, clipping: !inside.is_empty(), guide: false });
+        n.appearance = Appearance { items, ..Appearance::default() }.into();
+        if inside.is_empty() {
+            return Some(n);
+        }
+        // Items pasted inside the frame: the frame clips them, its fill behind them and its
+        // stroke over them.
+        let mut children = vec![Arc::new(n)];
+        children.extend(inside.into_iter().filter_map(|c| self.item(c, m, depth + 1)));
+        Some(Node::new(self.doc.alloc_id(), NodeKind::Group { children, clip: true }))
+    }
+
+    /// The fill and stroke of `it`, from the item and its object styles; what VectorCraft does
+    /// not read (overprint, corner shapes, …) is counted.
+    fn paint_items(&mut self, it: &PageItem) -> Vec<AppearanceItem> {
         let styles = self.style_chain(it);
         let fill_els: Vec<El> = std::iter::once(it.values.element(it.kind.name()))
             .chain(styles.iter().filter(|s| s.attr("EnableFill") != Some("false")).cloned())
@@ -546,20 +629,7 @@ impl Builder {
         if has_corners(&it.values) {
             self.lose(Loss::Corners, 1);
         }
-        let graphics = it.graphics().count();
-        self.lose(Loss::Graphics, graphics);
-        let rule = FillRule::NonZero;
-        let inside: Vec<&PageItem> = it.items().collect();
-        let mut n = Node::new(self.doc.alloc_id(), NodeKind::Path { path, rule, live: None, clipping: !inside.is_empty(), guide: false });
-        n.appearance = Appearance { items, ..Appearance::default() }.into();
-        if inside.is_empty() {
-            return Some(n);
-        }
-        // Items pasted inside the frame: the frame clips them, its fill behind them and its
-        // stroke over them.
-        let mut children = vec![Arc::new(n)];
-        children.extend(inside.into_iter().filter_map(|c| self.item(c, m, depth + 1)));
-        Some(Node::new(self.doc.alloc_id(), NodeKind::Group { children, clip: true }))
+        items
     }
 
     /// The stroke of `paint` at `weight` points with the cap, join, miter limit and alignment

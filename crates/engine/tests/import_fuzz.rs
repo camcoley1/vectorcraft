@@ -539,6 +539,37 @@ fn idml_package(spread: &[u8]) -> Vec<u8> {
     .unwrap()
 }
 
+/// A spread part of two pages with two threaded text frames, for [`IDML_STORY`].
+const IDML_TEXT_SPREAD: &str = r#"<idPkg:Spread xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging" DOMVersion="16.0"><Spread Self="s1" ItemTransform="1 0 0 1 0 0"><Page Self="p1" Name="1" GeometricBounds="0 0 200 300" ItemTransform="1 0 0 1 -300 -100"/><Page Self="p2" Name="2" GeometricBounds="0 0 200 300" ItemTransform="1 0 0 1 0 -100"/><TextFrame Self="t1" ParentStory="st1" PreviousTextFrame="n" NextTextFrame="t2" ItemTransform="1 0 0 1 -250 -50"><Properties><PathGeometry><GeometryPathType PathOpen="false"><PathPointArray><PathPointType Anchor="0 0"/><PathPointType Anchor="0 40"/><PathPointType Anchor="80 40"/><PathPointType Anchor="80 0"/></PathPointArray></GeometryPathType></PathGeometry></Properties><TextFramePreference TextColumnCount="2" InsetSpacing="3"/></TextFrame><TextFrame Self="t2" ParentStory="st1" PreviousTextFrame="t1" NextTextFrame="n" ItemTransform="0.5 0 0 2 50 -50"><Properties><PathGeometry><GeometryPathType PathOpen="false"><PathPointArray><PathPointType Anchor="0 0"/><PathPointType Anchor="0 40"/><PathPointType Anchor="80 40"/><PathPointType Anchor="80 0"/></PathPointArray></GeometryPathType></PathGeometry></Properties></TextFrame></Spread></idPkg:Spread>"#;
+
+/// A story part with paragraph and character ranges, styles, breaks, a special character, a
+/// hyperlink, a tracked change, a footnote, a table and a text variable.
+const IDML_STORY: &str = r#"<idPkg:Story xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging" DOMVersion="16.0"><Story Self="st1"><StoryPreference StoryOrientation="Horizontal" StoryDirection="LeftToRightDirection"/><ParagraphStyleRange AppliedParagraphStyle="ParagraphStyle/Body" Justification="CenterAlign" LeftIndent="6"><CharacterStyleRange AppliedCharacterStyle="CharacterStyle/Strong" PointSize="14" Tracking="20" FillColor="Color/u1"><Properties><AppliedFont type="string">Test Sans</AppliedFont><Leading type="unit">16</Leading></Properties><Content>Hello <?ACE 18?>there</Content><Br/><HyperlinkTextSource Self="h1"><Content>link</Content></HyperlinkTextSource><Change ChangeType="DeletedText"><Content>gone</Content></Change><Footnote><ParagraphStyleRange><Content>note</Content></ParagraphStyleRange></Footnote></CharacterStyleRange></ParagraphStyleRange><ParagraphStyleRange Justification="FullyJustified"><CharacterStyleRange Position="Superscript" StrokeColor="Tint/u2" StrokeWeight="0.5"><Content>more words that run on and on past the frames</Content><Table Self="tb1"/><TextVariableInstance Self="v1" ResultText="1"/></CharacterStyleRange></ParagraphStyleRange></Story></idPkg:Story>"#;
+
+/// Styles for [`IDML_STORY`]: a paragraph style based on another, and a character style.
+const IDML_STYLES: &str = r#"<idPkg:Styles xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging" DOMVersion="16.0"><RootCharacterStyleGroup Self="u91"><CharacterStyle Self="CharacterStyle/Strong" Name="Strong" FontStyle="Bold"/></RootCharacterStyleGroup><RootParagraphStyleGroup Self="u92"><ParagraphStyle Self="ParagraphStyle/Base" Name="Base" PointSize="10"/><ParagraphStyle Self="ParagraphStyle/Body" Name="Body" SpaceAfter="4"><Properties><BasedOn type="object">ParagraphStyle/Base</BasedOn></Properties></ParagraphStyle></RootParagraphStyleGroup></idPkg:Styles>"#;
+
+/// An IDML package of [`IDML_TEXT_SPREAD`] showing `story` (a story part) styled by `styles`.
+fn idml_text_package(story: &[u8], styles: &[u8]) -> Vec<u8> {
+    let graphic = br#"<idPkg:Graphic xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging" DOMVersion="16.0"><Color Self="Color/u1" Model="Process" Space="CMYK" ColorValue="0 100 100 0" Name="Red"/><Tint Self="Tint/u2" BaseColor="Color/u1" TintValue="30"/><Swatch Self="Swatch/None" Name="None"/></idPkg:Graphic>"#;
+    let designmap = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Document xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging" DOMVersion="16.0"><idPkg:Graphic src="Resources/Graphic.xml"/><idPkg:Styles src="Resources/Styles.xml"/><Layer Self="l0" Name="Text"/><idPkg:Spread src="Spreads/Spread_s1.xml"/><idPkg:Story src="Stories/Story_st1.xml"/></Document>"#;
+    craft_idml::write_package(&[
+        ("designmap.xml", designmap.as_slice()),
+        ("Resources/Graphic.xml", graphic.as_slice()),
+        ("Resources/Styles.xml", styles),
+        ("Spreads/Spread_s1.xml", IDML_TEXT_SPREAD.as_bytes()),
+        ("Stories/Story_st1.xml", story),
+    ])
+    .unwrap()
+}
+
+#[test]
+fn the_idml_text_sample_opens_as_threaded_type() {
+    let l = vectorcraft_engine::cmd::fileio::load("x.idml", &idml_text_package(IDML_STORY.as_bytes(), IDML_STYLES.as_bytes())).unwrap();
+    assert_eq!(l.doc.text_threads.len(), 1, "{:?}", l.warnings);
+    assert_eq!(l.doc.text_threads[0].len(), 2);
+}
+
 fn idml_survives(what: &str, bytes: &[u8]) -> Result<(), TestCaseError> {
     survive(what, || vectorcraft_engine::cmd::fileio::load("x.idml", bytes).ok().map(|l| l.doc))?;
     let r = catch_quiet(|| {
@@ -588,6 +619,26 @@ proptest! {
             spread.truncate(cut);
         }
         idml_survives("IDML spread", &idml_package(&spread))?;
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    #[test]
+    fn idml_mutated_stories_and_styles_render_and_export(
+        cut in prop::option::of(0usize..IDML_STORY.len()),
+        edits in prop::collection::vec((0usize..IDML_STORY.len(), prop::sample::select(vec![b'0', b'-', b'9', b'e', b'.', b' ', b'"', b'<', b'/', b'>', b'x', b'?'])), 0..16),
+        style_edits in prop::collection::vec((0usize..IDML_STYLES.len(), prop::sample::select(vec![b'0', b'-', b'e', b' ', b'"', b'<', b'/', b'B'])), 0..8),
+    ) {
+        let mut story = IDML_STORY.as_bytes().to_vec();
+        for (at, b) in edits { story[at] = b; }
+        if let Some(cut) = cut {
+            story.truncate(cut);
+        }
+        let mut styles = IDML_STYLES.as_bytes().to_vec();
+        for (at, b) in style_edits { styles[at] = b; }
+        idml_survives("IDML story", &idml_text_package(&story, &styles))?;
     }
 }
 

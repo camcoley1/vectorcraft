@@ -1153,6 +1153,10 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
     }
     doc.type_measured.set(fonts_generation);
     initialize_file_threads(&mut doc, restored, !matches!(format.id, "vectorcraft" | "template"));
+    // IDML text that runs past its story's last frame is known once the threads have flowed.
+    if format.id == "idml" {
+        warnings.extend(super::idml::overflow_note(&doc));
+    }
     if let Some(mode) = opts.color_mode.filter(|m| *m != doc.color_mode) {
         super::super::colormgmt::set_color_mode(&mut doc, mode, true, None, opts.grays);
     }

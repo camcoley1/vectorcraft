@@ -26,6 +26,8 @@ struct Pkg {
     masters: Vec<El>,
     stories: Vec<El>,
     object_styles: Vec<El>,
+    para_styles: Vec<El>,
+    char_styles: Vec<El>,
 }
 
 fn color(id: &str, name: &str, space: &str, value: &str) -> El {
@@ -69,12 +71,20 @@ impl Pkg {
         }
         parts.push(("Resources/Graphic.xml".into(), part_xml(&graphic)));
         designmap.push(El::new("idPkg:Graphic").with_attr("src", "Resources/Graphic.xml"));
-        if !self.object_styles.is_empty() {
-            let mut root = El::new("RootObjectStyleGroup").with_attr("Self", "u93");
-            for s in &self.object_styles {
-                root.push(s.clone());
+        if !(self.object_styles.is_empty() && self.para_styles.is_empty() && self.char_styles.is_empty()) {
+            let mut styles = part_root("Styles");
+            for (root, id, list) in [
+                ("RootCharacterStyleGroup", "u91", &self.char_styles),
+                ("RootParagraphStyleGroup", "u92", &self.para_styles),
+                ("RootObjectStyleGroup", "u93", &self.object_styles),
+            ] {
+                let mut root = El::new(root).with_attr("Self", id);
+                for s in list {
+                    root.push(s.clone());
+                }
+                styles.push(root);
             }
-            parts.push(("Resources/Styles.xml".into(), part_xml(&part_root("Styles").with_child(root))));
+            parts.push(("Resources/Styles.xml".into(), part_xml(&styles)));
             designmap.push(El::new("idPkg:Styles").with_attr("src", "Resources/Styles.xml"));
         }
         for l in &self.layers {
@@ -546,8 +556,9 @@ fn frame_contents_become_a_clipping_group() {
 
 // ---------- what is left out ----------
 
-/// Text frames, tables, placed images, gradients, parent page items, dashed strokes,
-/// arrowheads, corners, effects, guides and other item kinds are each counted in one line.
+/// Tables, items anchored in text, two frames of one story that are not linked, placed images,
+/// gradients, parent page items, dashed strokes, arrowheads, corners, effects, guides and other
+/// item kinds are each counted in one line.
 #[test]
 fn what_is_left_out_is_counted_by_kind() {
     let mut p = letter(vec![
@@ -607,7 +618,7 @@ fn what_is_left_out_is_counted_by_kind() {
     let (s, r) = open(&p.bytes());
     let warnings: Vec<String> = r["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect();
     let expect = [
-        ("IDML text frames", 2),
+        ("IDML threaded text frames whose links did not agree", 1),
         ("IDML tables", 1),
         ("IDML page items anchored in text", 1),
         ("IDML placed images", 1),
@@ -832,4 +843,383 @@ fn a_package_designcraft_wrote_opens_with_its_pages_layers_and_shapes() {
         other => panic!("{other:?}"),
     }
     assert!(stroke(&named("Ocean box")).is_none(), "a None stroke draws nothing whatever its weight");
+}
+
+// ---------- text ----------
+
+/// A text frame `top left bottom right` in its inner space showing `story`, with `attrs`.
+fn frame(id: &str, story: &str, tlbr: [f64; 4], attrs: &[(&str, &str)], children: Vec<El>) -> El {
+    let mut a: Vec<(&str, &str)> = vec![("ParentStory", story)];
+    a.extend_from_slice(attrs);
+    item("TextFrame", id, &a, Some(PathGeometry::rectangle(tlbr)), children)
+}
+
+/// A story `id` of `children` (paragraph ranges and what else a story holds).
+fn story(id: &str, children: Vec<El>) -> El {
+    let mut s = El::new("Story").with_attr("Self", id);
+    for c in children {
+        s.push(c);
+    }
+    s
+}
+
+/// A paragraph range with `attrs` holding `children`.
+fn para(attrs: &[(&str, &str)], children: Vec<El>) -> El {
+    let mut p = El::new("ParagraphStyleRange");
+    for (k, v) in attrs {
+        p = p.with_attr(k, *v);
+    }
+    for c in children {
+        p.push(c);
+    }
+    p
+}
+
+/// A character range with `attrs` and `props` (`<Properties>` children such as `AppliedFont`)
+/// holding `children`.
+fn chars(attrs: &[(&str, &str)], props: &[(&str, &str)], children: Vec<El>) -> El {
+    let mut c = El::new("CharacterStyleRange");
+    for (k, v) in attrs {
+        c = c.with_attr(k, *v);
+    }
+    let props: Vec<El> = props.iter().map(|(k, v)| El::new(*k).with_attr("type", "string").with_text(*v)).collect();
+    let mut c = with_props(c, props);
+    for k in children {
+        c.push(k);
+    }
+    c
+}
+
+fn content(t: &str) -> El {
+    El::new("Content").with_text(t)
+}
+
+fn br() -> El {
+    El::new("Br")
+}
+
+fn texts(doc: &vectorcraft_doc::Document) -> Vec<Arc<Node>> {
+    all(&doc.layers).into_iter().filter(|n| matches!(n.kind, NodeKind::Text(_))).collect()
+}
+
+fn text_of(n: &Node) -> &vectorcraft_doc::TextObject {
+    match &n.kind {
+        NodeKind::Text(t) => t,
+        _ => panic!("not type"),
+    }
+}
+
+fn warnings_of(r: &Value) -> Vec<String> {
+    r["warnings"].as_array().map(|a| a.iter().filter_map(|w| w.as_str()).map(str::to_string).collect()).unwrap_or_default()
+}
+
+/// A text frame opens as area type in its frame, where the package puts it, with its story's
+/// text, its paragraphs' alignment and its runs' font, size, leading, tracking and colour.
+#[test]
+fn a_text_frame_opens_as_area_type_with_its_story_and_formatting() {
+    let mut p = letter(vec![frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[], vec![])]);
+    p.colors.push(color("Color/u7", "Ocean", "CMYK", "100 20 0 10"));
+    p.stories.push(story(
+        "st1",
+        vec![
+            para(
+                &[("Justification", "CenterAlign")],
+                vec![chars(
+                    &[("PointSize", "18"), ("Tracking", "50"), ("FillColor", "Color/u7"), ("FontStyle", "Bold")],
+                    &[("AppliedFont", "Test Serif"), ("Leading", "22")],
+                    vec![content("Hello"), br()],
+                )],
+            ),
+            para(&[("Justification", "FullyJustified")], vec![chars(&[("PointSize", "9")], &[], vec![content("World")])]),
+        ],
+    ));
+    let (s, r) = open(&p.bytes());
+    let doc = &s.doc().unwrap().doc;
+    let t = texts(doc);
+    assert_eq!(t.len(), 1);
+    let obj = text_of(&t[0]);
+    assert!(matches!(obj.kind, vectorcraft_doc::TextKind::Area { .. }));
+    // Spread (-256, -346) is page (50, 50); the frame is 200 wide and 100 tall.
+    let b = obj.area_frame().unwrap().control_bounds().unwrap();
+    assert!(close(b, Rect::new(50.0, 50.0, 250.0, 150.0)), "{b:?}");
+    assert_eq!(obj.plain_text(), "Hello\nWorld");
+    let justify: Vec<_> = obj.paragraph_styles().iter().map(|p| p.justify).collect();
+    assert_eq!(justify, [vectorcraft_doc::Justify::Center, vectorcraft_doc::Justify::JustifyAll]);
+    let first = &obj.runs[0].style;
+    assert_eq!((first.font_family.as_str(), first.font_style.as_str()), ("Test Serif", "Bold"));
+    assert_eq!((first.size, first.leading, first.tracking), (18.0, Some(22.0), 50.0));
+    assert!(matches!(&first.fill, Paint::Solid { swatch: Some(name), .. } if name == "Ocean"), "{:?}", first.fill);
+    let last = &obj.runs.last().unwrap().style;
+    assert!(last.size < first.size, "the second paragraph keeps its own size");
+    // Text with no colour of its own is black.
+    assert!(matches!(&last.fill, Paint::Solid { .. }), "{:?}", last.fill);
+    // The font is not installed: the warnings name it.
+    let w = warnings_of(&r);
+    assert!(w.iter().any(|w| w.starts_with("IDML fonts that are not available") && w.contains("Test Serif Bold")), "{w:#?}");
+}
+
+/// Attributes come from the nearest place that sets them: the character range, then its
+/// character style and the styles that one is based on, then the paragraph range, then its
+/// paragraph style chain.
+#[test]
+fn text_attributes_resolve_through_ranges_and_style_chains() {
+    let mut p = letter(vec![frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[], vec![])]);
+    let style = |kind: &str, id: &str, based: Option<&str>, attrs: &[(&str, &str)], props: &[(&str, &str)]| {
+        let mut e = El::new(kind).with_attr("Self", id).with_attr("Name", id);
+        for (k, v) in attrs {
+            e = e.with_attr(k, *v);
+        }
+        let mut pr: Vec<El> = props.iter().map(|(k, v)| El::new(*k).with_attr("type", "string").with_text(*v)).collect();
+        if let Some(b) = based {
+            pr.push(El::new("BasedOn").with_attr("type", "object").with_text(b));
+        }
+        with_props(e, pr)
+    };
+    p.para_styles.push(style("ParagraphStyle", "ParagraphStyle/Base", None, &[("PointSize", "30"), ("Justification", "RightAlign")], &[("AppliedFont", "Base Face")]));
+    p.para_styles.push(style("ParagraphStyle", "ParagraphStyle/Body", Some("ParagraphStyle/Base"), &[("PointSize", "11")], &[]));
+    p.char_styles.push(style("CharacterStyle", "CharacterStyle/Strong", None, &[("FontStyle", "Bold"), ("Tracking", "25")], &[]));
+    p.stories.push(story(
+        "st1",
+        vec![para(
+            &[("AppliedParagraphStyle", "ParagraphStyle/Body")],
+            vec![
+                chars(&[], &[], vec![content("plain ")]),
+                chars(&[("AppliedCharacterStyle", "CharacterStyle/Strong")], &[], vec![content("strong ")]),
+                chars(&[("AppliedCharacterStyle", "CharacterStyle/Strong"), ("Tracking", "-10")], &[], vec![content("local")]),
+            ],
+        )],
+    ));
+    let (doc, _) = import(&p.bytes());
+    let t = texts(&doc);
+    let obj = text_of(&t[0]);
+    let runs = &obj.runs;
+    assert_eq!(runs.len(), 3, "{runs:#?}");
+    // The paragraph style gives the size and the one it is based on the font and alignment.
+    assert!(runs.iter().all(|r| r.style.size == 11.0 && r.style.font_family == "Base Face"), "{runs:#?}");
+    assert_eq!(obj.para_at(0).justify, vectorcraft_doc::Justify::Right);
+    assert_eq!((runs[0].style.font_style.as_str(), runs[1].style.font_style.as_str()), ("Regular", "Bold"));
+    // The range's own tracking wins over its character style's.
+    assert!(runs[1].style.tracking > 0.0 && runs[2].style.tracking < 0.0, "{runs:#?}");
+}
+
+/// Threaded frames on two pages become one thread: after opening, the story flows from the
+/// first frame into the second, and none of it is lost; the part that fits neither frame is
+/// kept in the last one and named in the warnings.
+#[test]
+fn threaded_frames_flow_one_story_and_keep_its_overset_text() {
+    let mut p = Pkg::new();
+    p.spreads.push(spread(
+        "s1",
+        vec![
+            page("p1", "1", 300.0, 300.0, "1 0 0 1 -300 -150"),
+            page("p2", "2", 300.0, 300.0, "1 0 0 1 0 -150"),
+            // The second frame first in the file, on page 2; each 100 × 40.
+            frame("t2", "st1", [-100.0, 50.0, -60.0, 150.0], &[("PreviousTextFrame", "t1"), ("NextTextFrame", "n")], vec![]),
+            frame("t1", "st1", [-100.0, -250.0, -60.0, -150.0], &[("PreviousTextFrame", "n"), ("NextTextFrame", "t2")], vec![]),
+        ],
+    ));
+    let words: Vec<String> = (0..120).map(|i| format!("word{i}")).collect();
+    let text = words.join(" ");
+    p.stories.push(story("st1", vec![para(&[], vec![chars(&[("PointSize", "12")], &[], vec![content(&text)])])]));
+    let (s, r) = open(&p.bytes());
+    let doc = &s.doc().unwrap().doc;
+    let t = texts(doc);
+    assert_eq!(t.len(), 2);
+    assert_eq!(doc.text_threads.len(), 1);
+    let thread = &doc.text_threads[0];
+    assert_eq!(thread.len(), 2);
+    let first = doc.node(thread[0]).map(text_of).unwrap();
+    let second = doc.node(thread[1]).map(text_of).unwrap();
+    // The first frame of the thread is the one on page 1, left of the other.
+    assert!(first.area_frame().unwrap().control_bounds().unwrap().x1 <= second.area_frame().unwrap().control_bounds().unwrap().x0);
+    assert!(first.plain_text().starts_with("word0 "), "{:?}", first.plain_text());
+    assert!(!second.plain_text().is_empty(), "the story continues in the second frame");
+    let joined = format!("{}{}", first.plain_text(), second.plain_text());
+    assert_eq!(joined.split_whitespace().collect::<Vec<_>>(), words.iter().map(String::as_str).collect::<Vec<_>>());
+    let w = warnings_of(&r);
+    assert_eq!(count(&w, "IDML text that does not fit its frames"), Some(1), "{w:#?}");
+    assert!(count(&w, "IDML threaded text frames whose links").is_none(), "{w:#?}");
+}
+
+/// Text that fits its frame gives no overflow warning; the same text in a smaller frame does,
+/// and keeps all its characters.
+#[test]
+fn overflow_is_named_only_when_text_does_not_fit() {
+    let one = |h: f64| {
+        let mut p = letter(vec![frame("t1", "st1", [-346.0, -256.0, -346.0 + h, 44.0], &[], vec![])]);
+        p.stories.push(story("st1", vec![para(&[], vec![chars(&[("PointSize", "10")], &[], vec![content("one two three four five six seven")])])]));
+        let (s, r) = open(&p.bytes());
+        let text = texts(&s.doc().unwrap().doc).first().map(|n| text_of(n).plain_text()).unwrap();
+        (count(&warnings_of(&r), "IDML text that does not fit its frames"), text)
+    };
+    let (roomy, text) = one(200.0);
+    assert_eq!(roomy, None);
+    assert_eq!(text, "one two three four five six seven");
+    let (tight, text) = one(4.0);
+    assert_eq!(tight, Some(1));
+    assert_eq!(text, "one two three four five six seven");
+}
+
+/// Columns, the inset, vertical justification and the first baseline come from the frame's
+/// text frame preferences; uneven insets and auto-sizing are counted.
+#[test]
+fn text_frame_options_map_to_area_type_options() {
+    let pref = El::new("TextFramePreference")
+        .with_attr("TextColumnCount", "3")
+        .with_attr("TextColumnGutter", "9")
+        .with_attr("VerticalJustification", "CenterAlign")
+        .with_attr("FirstBaselineOffset", "LeadingOffset")
+        .with_attr("InsetSpacing", "6");
+    let uneven = El::new("TextFramePreference").with_attr("AutoSizingType", "HeightOnly").with_child(El::new("Properties").with_child(
+        El::new("InsetSpacing")
+            .with_attr("type", "list")
+            .with_child(El::new("ListItem").with_attr("type", "unit").with_text("4"))
+            .with_child(El::new("ListItem").with_attr("type", "unit").with_text("8"))
+            .with_child(El::new("ListItem").with_attr("type", "unit").with_text("4"))
+            .with_child(El::new("ListItem").with_attr("type", "unit").with_text("8")),
+    ));
+    let mut p = letter(vec![
+        frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[], vec![pref]),
+        frame("t2", "st2", [-200.0, -256.0, -100.0, -56.0], &[], vec![uneven]),
+    ]);
+    p.stories.push(story("st1", vec![para(&[], vec![content("a")])]));
+    p.stories.push(story("st2", vec![para(&[], vec![content("b")])]));
+    let (doc, w) = import(&p.bytes());
+    let t = texts(&doc);
+    let a = &text_of(&t[0]).area;
+    assert_eq!((a.columns, a.gutter, a.inset), (3, 9.0, 6.0));
+    assert_eq!(a.vertical_align, vectorcraft_doc::text::VerticalAlign::Center);
+    assert_eq!(a.first_baseline, vectorcraft_doc::text::FirstBaseline::Leading);
+    let b = &text_of(&t[1]).area;
+    assert_eq!(b.inset, 4.0, "the smallest of uneven insets");
+    assert_eq!(count(&w, "IDML text frame options"), Some(1), "{w:#?}");
+}
+
+/// A text frame's own fill and stroke paint its type path, behind the text.
+#[test]
+fn a_text_frame_keeps_its_fill_and_stroke() {
+    let mut p = letter(vec![frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[("FillColor", "Color/Paper"), ("StrokeColor", "Color/Black"), ("StrokeWeight", "2")], vec![])]);
+    p.stories.push(story("st1", vec![para(&[], vec![content("boxed")])]));
+    let (doc, _) = import(&p.bytes());
+    let t = texts(&doc);
+    let paint = text_of(&t[0]).type_path_paint.as_ref().expect("the frame's paint");
+    assert!(paint.items.iter().any(|i| matches!(i, AppearanceItem::Fill(_))));
+    assert!(paint.items.iter().any(|i| matches!(i, AppearanceItem::Stroke(s) if s.width == 2.0)));
+}
+
+/// What text holds that VectorCraft does not read is counted by kind, and the text around it
+/// is kept: a footnote, a page number, a hyperlink's text, deleted and added tracked text, a
+/// text variable, a drop cap, alignment toward the spine and small caps; frames with text wrap
+/// or type on a path, a frame whose story is missing and a story no frame shows.
+#[test]
+fn what_text_holds_that_is_not_read_is_counted_by_kind() {
+    let mut p = letter(vec![
+        frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[], vec![El::new("TextWrapPreference").with_attr("TextWrapMode", "BoundingBoxTextWrap")]),
+        frame("t2", "gone", [-200.0, -256.0, -100.0, -56.0], &[], vec![]),
+        rect("tp", [0.0, 0.0, 10.0, 10.0], &[("StrokeColor", "Color/Black")]),
+    ]);
+    if let Some(craft_idml::Node::El(tp)) = p.spreads[0].children.last_mut() {
+        tp.push(El::new("TextPath").with_attr("Self", "path1").with_attr("ParentStory", "st9"));
+    }
+    let mut ace = El::new("Content");
+    ace.children.push(craft_idml::Node::Pi { target: "ACE".into(), data: "18".into() });
+    p.stories.push(story(
+        "st1",
+        vec![
+            para(
+                &[("DropCapCharacters", "1"), ("DropCapLines", "2"), ("Justification", "ToBindingSide")],
+                vec![chars(
+                    &[("Capitalization", "SmallCaps")],
+                    &[],
+                    vec![
+                        content("Page "),
+                        ace,
+                        El::new("HyperlinkTextSource").with_attr("Self", "h1").with_child(content("link")),
+                        El::new("Change").with_attr("ChangeType", "DeletedText").with_child(content("GONE")),
+                        El::new("Change").with_attr("ChangeType", "InsertedText").with_child(content(" added")),
+                        El::new("Footnote").with_child(para(&[], vec![content("NOTE")])),
+                        El::new("TextVariableInstance").with_attr("Self", "v1").with_attr("ResultText", " 2026"),
+                    ],
+                )],
+            ),
+        ],
+    ));
+    p.stories.push(story("st5", vec![para(&[], vec![content("never shown")])]));
+    let (doc, w) = import(&p.bytes());
+    let expect = [
+        ("IDML special characters", 1),
+        ("IDML footnotes", 1),
+        ("IDML tracked changes", 2),
+        ("IDML hyperlinks", 1),
+        ("IDML text variables", 1),
+        ("IDML drop caps", 1),
+        ("IDML alignment toward or away from the spine", 1),
+        ("IDML small caps", 1),
+        ("IDML text wrap", 1),
+        ("IDML type on a path", 1),
+        ("IDML text frames whose story the package lacks", 1),
+        ("IDML stories that no text frame shows", 1),
+    ];
+    for (prefix, n) in expect {
+        assert_eq!(count(&w, prefix), Some(n), "{prefix}: {w:#?}");
+    }
+    let t = texts(&doc);
+    assert_eq!(t.len(), 2, "the frame without its story stays, empty");
+    assert_eq!(text_of(&t[0]).plain_text(), "Page link added 2026");
+    assert_eq!(text_of(&t[1]).plain_text(), "");
+}
+
+/// A text frame inside a group takes the group's transform, and frames of one story whose links
+/// do not agree are threaded in page order and counted.
+#[test]
+fn grouped_frames_are_placed_and_disagreeing_links_are_threaded_in_page_order() {
+    let g = item(
+        "Group",
+        "g1",
+        &[("ItemTransform", "1 0 0 1 10 20")],
+        None,
+        vec![
+            frame("a", "st1", [-346.0, -256.0, -326.0, -156.0], &[("NextTextFrame", "b")], vec![]),
+            // "b" does not name "a" back.
+            frame("b", "st1", [-300.0, -256.0, -280.0, -156.0], &[], vec![]),
+        ],
+    );
+    let mut p = letter(vec![g]);
+    p.stories.push(story("st1", vec![para(&[], vec![content("one story")])]));
+    let (s, r) = open(&p.bytes());
+    let doc = &s.doc().unwrap().doc;
+    let t = texts(doc);
+    let b = text_of(&t[0]).area_frame().unwrap().control_bounds().unwrap();
+    assert!(close(b, Rect::new(60.0, 70.0, 160.0, 90.0)), "{b:?}");
+    assert_eq!(doc.text_threads.len(), 1);
+    assert_eq!(count(&warnings_of(&r), "IDML threaded text frames whose links did not agree"), Some(1));
+    let all_text: String = doc.text_threads[0].iter().filter_map(|id| doc.node(*id)).map(|n| text_of(n).plain_text()).collect();
+    assert_eq!(all_text.split_whitespace().collect::<Vec<_>>(), ["one", "story"]);
+}
+
+/// Damaged text values (sizes, leading and tracking that are not numbers or out of range, a
+/// story that refers to itself as its style's base) open as the defaults, never as values past
+/// the type's ranges.
+#[test]
+fn damaged_text_values_open_within_range() {
+    let mut p = letter(vec![frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[], vec![])]);
+    p.para_styles.push(
+        with_props(
+            El::new("ParagraphStyle").with_attr("Self", "ParagraphStyle/Loop").with_attr("PointSize", "1e400"),
+            vec![El::new("BasedOn").with_attr("type", "object").with_text("ParagraphStyle/Loop")],
+        ),
+    );
+    p.stories.push(story(
+        "st1",
+        vec![para(
+            &[("AppliedParagraphStyle", "ParagraphStyle/Loop")],
+            vec![chars(&[("Tracking", "NaN"), ("HorizontalScale", "-5"), ("BaselineShift", "1e9")], &[("Leading", "-3")], vec![content("x\u{0}y")])],
+        )],
+    ));
+    let (doc, _) = import(&p.bytes());
+    let obj = text_of(&texts(&doc)[0]).clone();
+    let st = &obj.runs[0].style;
+    assert!(st.size > 0.0 && st.size <= 1296.0);
+    assert!(st.tracking.is_finite() && st.h_scale > 0.0 && st.baseline_shift.abs() <= 1296.0 && st.leading.is_none_or(|l| l > 0.0), "{st:?}");
+    assert_eq!(obj.plain_text(), "xy", "control characters are left out");
 }
