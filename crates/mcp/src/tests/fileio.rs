@@ -83,7 +83,8 @@ fn export_tool_lists_engine_formats_and_options() {
             "psd",
             "cmx",
             "pict",
-            "dwg"
+            "dwg",
+            "lottie"
         ])
     );
     for k in ["artboard", "range", "options"] {

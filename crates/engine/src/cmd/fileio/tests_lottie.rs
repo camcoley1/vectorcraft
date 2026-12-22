@@ -523,7 +523,13 @@ fn each_kind_of_loss_is_counted() {
     assert!(warnings.iter().any(|w| w.as_str().unwrap().starts_with(Loss::Text.note())), "{r}");
     let doc = &s.doc().unwrap().doc;
     let mut kinds = Vec::new();
-    doc.walk(|n| kinds.push(format!("{}{}", serde_json::to_value(&n.kind).ok().and_then(|v| v["type"].as_str().map(str::to_string)).unwrap_or_default(), if n.is_clipping_path() { "(clipping)" } else { "" })));
+    doc.walk(|n| {
+        kinds.push(format!(
+            "{}{}",
+            serde_json::to_value(&n.kind).ok().and_then(|v| v["type"].as_str().map(str::to_string)).unwrap_or_default(),
+            if n.is_clipping_path() { "(clipping)" } else { "" }
+        ))
+    });
     assert_eq!(count(&r, Loss::Text), 1, "only the type that is not a clipping path: {kinds:?}");
 }
 
