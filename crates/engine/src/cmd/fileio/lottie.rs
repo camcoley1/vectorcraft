@@ -13,7 +13,8 @@
 //! - **Layers:** each top-level layer is a Lottie layer with its name and visibility (hidden
 //!   layers and objects are written hidden, `hd`). Plain art is a shape layer of groups (`gr`);
 //!   a clip group or clipping layer is a precomposition layer whose masks (`masksProperties`) are
-//!   the clipping path, its parts added or subtracted so holes stay holes; art with a blend mode
+//!   the region its clipping object clips by (a path, a compound path, type's glyph outlines or
+//!   where a group's members overlap), its parts added or subtracted so holes stay holes; art with a blend mode
 //!   gets a layer of its own with that mode (`bm`); images are image layers with the picture
 //!   embedded.
 //! - **Paint:** solid fills and strokes, linear and radial gradients (focal point as the highlight;
@@ -710,6 +711,9 @@ impl<'a> Builder<'a> {
                     inverted: Some(false),
                     path: fixed(parts.get(i)?.to_json()),
                     opacity: fixed(json!(100)),
+                    // No expansion. Players that read it unconditionally (lottie-web's SVG renderer
+                    // draws nothing without it) get it.
+                    expansion: fixed(json!(0)),
                     ..Default::default()
                 })
             })

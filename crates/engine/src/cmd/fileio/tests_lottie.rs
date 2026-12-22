@@ -341,6 +341,8 @@ fn clipping_masks_become_layer_masks_on_the_clipped_art() {
     assert_eq!(clipped.name.as_deref(), Some("Clipped"));
     let masks = clipped.masks.as_ref().unwrap();
     assert_eq!((masks.len(), masks[0].mode.as_deref(), clipped.has_mask), (1, Some("a"), Some(true)));
+    // With its expansion, which lottie-web's SVG renderer needs to draw the layer at all.
+    assert_eq!(val(&masks[0].expansion), [0.0]);
     let mask = Bezier::from_json(&masks[0].path.as_ref().unwrap().0["k"], false).unwrap();
     assert!(same_points(&mask.vertices, &ellipse[0].vertices), "the mask is the ellipse on the artboard");
     // The clipping path itself is not drawn; the clipped rectangle is.
