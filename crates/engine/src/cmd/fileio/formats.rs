@@ -1,7 +1,7 @@
 use super::super::unique_name;
 use super::{
-    Result, Session, TEMPLATE_FORMATS, UNSUPPORTED, Unsupported, Value, bad, cmx, dxf, eps, hpgl, json, lottie, metafile, native, pdf, screens, svg, text,
-    unsupported,
+    Result, Session, TEMPLATE_FORMATS, UNSUPPORTED, Unsupported, Value, bad, cmx, dxf, eps, hpgl, json, lottie, metafile, native, pdf, screens, svg,
+    text, unsupported,
 };
 
 /// One option a format's encoder reads from the export params.
@@ -620,7 +620,16 @@ pub const FORMATS: &[Format] = &[
     reader("dwt", "DWG Template", &["dwt"], "image/vnd.dwg", false),
     // Lottie (Bodymovin JSON), written by `lottie`: one artboard as a one-frame composition, what
     // it can't hold in the warnings. Never read.
-    Format { id: "lottie", label: "Lottie", extensions: &["json"], mime: "application/json", read: false, write: true, raster: false, options: lottie::OPTIONS },
+    Format {
+        id: "lottie",
+        label: "Lottie",
+        extensions: &["json"],
+        mime: "application/json",
+        read: false,
+        write: true,
+        raster: false,
+        options: lottie::OPTIONS,
+    },
 ];
 
 /// Is `id` a format read as a DWG drawing: `dwg` (also `.dws` files) or a `dwt` template?

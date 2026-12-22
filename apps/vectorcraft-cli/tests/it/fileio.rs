@@ -481,7 +481,7 @@ fn convert_to_json_writes_a_lottie_still_with_its_losses() {
     let svg = tmp("lottie.svg");
     std::fs::write(
         &svg,
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect x="5" y="5" width="40" height="20" fill="#ff0000"/><text x="5" y="50">Hi</text></svg>"#,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect x="5" y="5" width="40" height="20" fill="#ff0000"/><text x="5" y="50">Hi</text></svg>"##,
     )
     .unwrap();
     let out = tmp("lottie.json");

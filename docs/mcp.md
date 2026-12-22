@@ -18231,16 +18231,16 @@ frame, nothing animated. Each top-level layer is a Lottie layer with its name an
 are written hidden). Groups, paths and compound paths with their holes and fill rule, solid and linear or radial
 gradient fills and strokes (radial focal points as the highlight; colours as sRGB), stroke width, caps, joins, miter
 limits and dashes, and the opacity of objects, fills and strokes are kept. An object with a blend mode is a layer of
-its own with that mode; a clip group or clipping layer is a precomposition layer whose masks are its clipping path,
-each part added or subtracted so holes stay holes. A symbol instance moved, turned or mirrored keeps its transform as
+its own with that mode; a clip group or clipping layer is a precomposition layer whose masks are the region its clipping object clips by
+(a path, a compound path, type's glyph outlines, or where a group's members overlap), each part added or subtracted so holes stay holes. A symbol instance moved, turned or mirrored keeps its transform as
 its group's; one scaled, skewed or with 9-slice guides is placed as the canvas places it. Images are image layers,
 embedded as PNG or JPEG, when they have at most 4096 × 4096 pixels and 16 MB each and 64 MB together. Live effects
 and symbols are baked as for the other vector exports. Everything else is left out or approximated and counted by kind,
 one warning per kind as `<what>: <count>`: type not converted to outlines, gradient meshes, patterns, effects,
-opacity masks, knockout groups, fills and strokes of groups, translucent groups (Lottie puts their opacity on each
+opacity masks, knockout groups, translucent groups (Lottie puts their opacity on each
 object in them), images over the limits or unavailable, conic, diamond, freeform and contour gradients, repeating and
 elliptical gradients, strokes aligned inside or outside, arrowheads, variable-width strokes, gradients along strokes,
-dashes aligned to corners, CMYK and Lab colours, clipping by type, template layers, nesting past 48 groups or 16
+dashes aligned to corners, CMYK and Lab colours, clipping objects without a region, template layers, nesting past 48 groups or 16
 symbols, and objects past 2,000,000 shapes or 100,000 layers. `document.exportLottie` also returns them as `losses:
 [{kind, count, note}]`.
 

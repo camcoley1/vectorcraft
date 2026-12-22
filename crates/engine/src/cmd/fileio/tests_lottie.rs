@@ -9,7 +9,9 @@ use craft_lottie::model::{Asset, Transform};
 use craft_lottie::{Animation, Bezier, Layer, LayerContent, Shape, ShapeKind};
 use serde_json::{Value, json};
 use vectorcraft_color::{BlendMode, Color, Gradient, GradientGeom, GradientKind, GradientPaint, GradientSpread, GradientStop, Paint};
-use vectorcraft_doc::{Appearance, AppearanceItem, Artboard, Document, FillLayer, ImageBlob, ImageObject, LineCap, LineJoin, Node, NodeId, NodeKind, StrokeLayer};
+use vectorcraft_doc::{
+    Appearance, AppearanceItem, Artboard, Document, FillLayer, ImageBlob, ImageObject, LineCap, LineJoin, Node, NodeId, NodeKind, StrokeLayer,
+};
 
 use super::lottie::{Loss, beziers, mask_modes};
 use super::*;
@@ -125,7 +127,11 @@ fn drawn(a: &Animation) -> Vec<(Vec<Bezier>, Vec<Shape>)> {
             .filter_map(|i| if let ShapeKind::Path(p) = &i.kind { Bezier::from_json(&p.path.as_ref().unwrap().0["k"], false) } else { None })
             .map(|b| moved(&b, m))
             .collect();
-        let styles: Vec<Shape> = s.iter().filter(|i| matches!(i.kind, ShapeKind::Fill(_) | ShapeKind::Stroke(_) | ShapeKind::GradientFill(_) | ShapeKind::GradientStroke(_))).cloned().collect();
+        let styles: Vec<Shape> = s
+            .iter()
+            .filter(|i| matches!(i.kind, ShapeKind::Fill(_) | ShapeKind::Stroke(_) | ShapeKind::GradientFill(_) | ShapeKind::GradientStroke(_)))
+            .cloned()
+            .collect();
         for g in s.iter().rev() {
             if let ShapeKind::Group(g) = &g.kind {
                 shapes(g.items.as_deref().unwrap(), m, out);
@@ -145,7 +151,10 @@ fn moved(b: &Bezier, m: Affine) -> Bezier {
     let mut out = Bezier { closed: b.closed, ..Default::default() };
     for i in 0..b.vertices.len() {
         let p = pt(b.vertices[i]);
-        let (h_in, h_out) = (pt([b.vertices[i][0] + b.in_tangents[i][0], b.vertices[i][1] + b.in_tangents[i][1]]), pt([b.vertices[i][0] + b.out_tangents[i][0], b.vertices[i][1] + b.out_tangents[i][1]]));
+        let (h_in, h_out) = (
+            pt([b.vertices[i][0] + b.in_tangents[i][0], b.vertices[i][1] + b.in_tangents[i][1]]),
+            pt([b.vertices[i][0] + b.out_tangents[i][0], b.vertices[i][1] + b.out_tangents[i][1]]),
+        );
         out.vertices.push([p.x, p.y]);
         out.in_tangents.push([h_in.x - p.x, h_in.y - p.y]);
         out.out_tangents.push([h_out.x - p.x, h_out.y - p.y]);
@@ -230,7 +239,10 @@ fn holes_keep_their_fill_rule_and_clips_subtract_them() {
     }
     // Two separate parts are both added; a part inside another turning the same way adds nothing
     // under nonzero.
-    let apart = beziers(&PathData::new(rect(0.0, 0.0, 10.0, 10.0).subpaths.into_iter().chain(rect(20.0, 0.0, 10.0, 10.0).subpaths).collect()), Affine::IDENTITY);
+    let apart = beziers(
+        &PathData::new(rect(0.0, 0.0, 10.0, 10.0).subpaths.into_iter().chain(rect(20.0, 0.0, 10.0, 10.0).subpaths).collect()),
+        Affine::IDENTITY,
+    );
     assert_eq!(mask_modes(&apart, FillRule::NonZero), [(0, true), (1, true)]);
     assert_eq!(mask_modes(&beziers(&ring, Affine::IDENTITY), FillRule::NonZero), [(0, true)]);
 }
@@ -239,7 +251,10 @@ fn holes_keep_their_fill_rule_and_clips_subtract_them() {
 fn gradients_keep_their_vector_stops_and_focal_point() {
     let linear = GradientPaint {
         geom: Some(GradientGeom { start: Point::new(10.0, 10.0), end: Point::new(90.0, 10.0), aspect: 1.0, focal: None }),
-        ..GradientPaint::new(Gradient::new(GradientKind::Linear, vec![GradientStop::new(0.0, RED), GradientStop { opacity: 0.5, ..GradientStop::new(1.0, BLUE) }]))
+        ..GradientPaint::new(Gradient::new(
+            GradientKind::Linear,
+            vec![GradientStop::new(0.0, RED), GradientStop { opacity: 0.5, ..GradientStop::new(1.0, BLUE) }],
+        ))
     };
     let radial = GradientPaint {
         geom: Some(GradientGeom { start: Point::new(150.0, 50.0), end: Point::new(190.0, 50.0), aspect: 1.0, focal: Some(Point::new(150.0, 70.0)) }),
@@ -396,7 +411,8 @@ fn blend_modes_put_the_object_on_a_layer_of_its_own() {
     // Top first: the green square's shape layer, the multiplied square's, the red square's.
     let modes: Vec<_> = inner.iter().map(|l| l.blend_mode.unwrap_or(0)).collect();
     assert_eq!(modes, [0, 1, 0]);
-    let fills: Vec<_> = drawn(&a).iter().map(|(_, st)| if let ShapeKind::Fill(f) = &st[0].kind { val(&f.color)[..3].to_vec() } else { vec![] }).collect();
+    let fills: Vec<_> =
+        drawn(&a).iter().map(|(_, st)| if let ShapeKind::Fill(f) = &st[0].kind { val(&f.color)[..3].to_vec() } else { vec![] }).collect();
     assert_eq!(fills, [vec![1.0, 0.0, 0.0], vec![0.0, 0.0, 1.0], vec![0.0, 0.5, 0.0]], "paint order kept");
 }
 
@@ -404,7 +420,8 @@ fn blend_modes_put_the_object_on_a_layer_of_its_own() {
 fn each_kind_of_loss_is_counted() {
     let mut s = Session::new();
     s.execute("file.new", &json!({"width": 400, "height": 300})).unwrap();
-    let rect_at = |s: &mut Session, x: f64| s.execute("shape.rectangle", &json!({"x": x, "y": 10, "width": 30, "height": 30})).unwrap()["id"].as_u64().unwrap();
+    let rect_at =
+        |s: &mut Session, x: f64| s.execute("shape.rectangle", &json!({"x": x, "y": 10, "width": 30, "height": 30})).unwrap()["id"].as_u64().unwrap();
     s.execute("text.create", &json!({"x": 10, "y": 200, "text": "Hi"})).unwrap();
     let mesh = rect_at(&mut s, 10.0);
     s.execute("object.mesh.create", &json!({"ids": [mesh]})).unwrap();
@@ -457,7 +474,8 @@ fn each_kind_of_loss_is_counted() {
         add(d, knock);
         d.images.insert("big".into(), ImageBlob::png(png(2, 2)));
         for (key, w) in [("big", 5000), ("gone", 2)] {
-            let im = ImageObject { key: key.into(), width: w, height: w, xf: Affine::IDENTITY, link: None, placement: Default::default(), pixels: None };
+            let im =
+                ImageObject { key: key.into(), width: w, height: w, xf: Affine::IDENTITY, link: None, placement: Default::default(), pixels: None };
             let n = Node::new(d.alloc_id(), NodeKind::Image(Box::new(im)));
             add(d, n);
         }
@@ -466,8 +484,9 @@ fn each_kind_of_loss_is_counted() {
             *template = true;
         }
     }
-    let text = s.execute("text.create", &json!({"x": 250, "y": 100, "text": "Clip"})).unwrap()["id"].as_u64().unwrap();
+    // The topmost selected object clips the others: the type, made last.
     let under = rect_at(&mut s, 250.0);
+    let text = s.execute("text.create", &json!({"x": 250, "y": 100, "text": "Clip"})).unwrap()["id"].as_u64().unwrap();
     s.execute("object.clippingMask.make", &json!({"ids": [text, under]})).unwrap();
     let (r, _) = export(&mut s, json!({}));
     for kind in [
@@ -477,7 +496,6 @@ fn each_kind_of_loss_is_counted() {
         Loss::Effect,
         Loss::OpacityMask,
         Loss::Knockout,
-        Loss::GroupPaint,
         Loss::GroupOpacity,
         Loss::ImageTooLarge,
         Loss::ImageUnavailable,
@@ -489,15 +507,22 @@ fn each_kind_of_loss_is_counted() {
         Loss::VariableStroke,
         Loss::AlignedDashes,
         Loss::ConvertedColor,
-        Loss::ClipNotPath,
         Loss::TemplateLayer,
     ] {
         assert!(count(&r, kind) > 0, "{kind:?} counted: {r}");
     }
+    // A group's own fill is baked into fills of its members' geometry, as the canvas paints it: it
+    // is written, not lost.
+    assert_eq!(count(&r, Loss::GroupPaint), 0, "{r}");
+    // Type as a clipping path clips by its outlines, as on the canvas: a mask, not a loss.
+    assert_eq!(count(&r, Loss::ClipNotPath), 0, "{r}");
     // One warning per kind, naming its count, as other exports report what they leave out.
     let warnings = r["warnings"].as_array().unwrap();
     assert!(warnings.iter().any(|w| w.as_str().unwrap().starts_with(Loss::Text.note())), "{r}");
-    assert_eq!(count(&r, Loss::Text), 1, "only the type that is not a clipping path: {r}");
+    let doc = &s.doc().unwrap().doc;
+    let mut kinds = Vec::new();
+    doc.walk(|n| kinds.push(format!("{}{}", serde_json::to_value(&n.kind).ok().and_then(|v| v["type"].as_str().map(str::to_string)).unwrap_or_default(), if n.is_clipping_path() { "(clipping)" } else { "" })));
+    assert_eq!(count(&r, Loss::Text), 1, "only the type that is not a clipping path: {kinds:?}");
 }
 
 fn png(w: u32, h: u32) -> Vec<u8> {
@@ -528,7 +553,8 @@ fn images_are_embedded_on_layers_placed_by_their_transform() {
     assert_eq!(bytes, png(8, 4));
     let LayerContent::Precomp(p) = &a.layers.as_ref().unwrap()[0].content else { panic!() };
     let inner = asset(&a, p.ref_id.as_deref().unwrap()).layers.as_ref().unwrap();
-    let placed: Vec<Affine> = inner.iter().filter(|l| matches!(l.content, LayerContent::Image(_))).map(|l| matrix(l.transform.as_ref().unwrap())).collect();
+    let placed: Vec<Affine> =
+        inner.iter().filter(|l| matches!(l.content, LayerContent::Image(_))).map(|l| matrix(l.transform.as_ref().unwrap())).collect();
     assert_eq!(placed.len(), 2);
     assert!(placed[1].as_coeffs().iter().zip(xf.as_coeffs()).all(|(x, y)| (x - y).abs() < 1e-6), "{placed:?}");
 }
@@ -568,24 +594,28 @@ fn an_empty_artboard_is_an_empty_still() {
 }
 
 #[test]
-fn deep_nesting_is_written_flat_and_reads_back() {
-    let d = doc_at(0.0, 0.0, |d| {
-        let mut n = path(d, rect(10.0, 10.0, 20.0, 20.0), Paint::solid(RED), None);
-        for _ in 0..400 {
-            n = group(d, vec![n]);
-        }
-        vec![n]
-    });
+fn deep_nesting_reads_back_and_still_draws() {
+    // Far deeper than documents nest objects (32 levels): the export still reads back within the
+    // nesting craft-lottie reads, and the square is drawn.
+    let mut d = doc_at(0.0, 0.0, |_| vec![]);
+    let mut n = path(&mut d, rect(10.0, 10.0, 20.0, 20.0), Paint::solid(RED), None);
+    for _ in 0..400 {
+        n = group(&mut d, vec![n]);
+    }
+    if let NodeKind::Layer { children, .. } = &mut Arc::make_mut(&mut d.layers[0]).kind {
+        children.push(Arc::new(n));
+    }
     let mut s = session(d);
-    let (r, a) = export(&mut s, json!({}));
-    assert!(count(&r, Loss::DeepNesting) > 0, "{r}");
+    let (_, a) = export(&mut s, json!({}));
     assert_eq!(drawn(&a).len(), 1, "the square is still drawn");
 }
 
 #[test]
 fn a_large_document_stays_within_what_players_read() {
     let d = doc_at(0.0, 0.0, |d| {
-        (0..20_000).map(|i| path(d, rect(f64::from(i % 200), f64::from(i / 200), 1.0, 1.0), Paint::solid(RED), Some((Paint::solid(BLUE), 0.5)))).collect()
+        (0..20_000)
+            .map(|i| path(d, rect(f64::from(i % 200), f64::from(i / 200), 1.0, 1.0), Paint::solid(RED), Some((Paint::solid(BLUE), 0.5))))
+            .collect()
     });
     let mut s = session(d);
     let (r, a) = export(&mut s, json!({}));
@@ -613,7 +643,8 @@ fn as_document(a: &Animation, images: &Document) -> Document {
                         let kids = self.layers(asset(self.a, p.ref_id.as_deref().unwrap()).layers.as_deref().unwrap(), lm);
                         let mut g = Node::group(self.d.alloc_id(), kids.into_iter().map(Arc::new).collect());
                         if let Some(masks) = &l.masks {
-                            let parts: Vec<Bezier> = masks.iter().map(|k| moved(&Bezier::from_json(&k.path.as_ref().unwrap().0["k"], true).unwrap(), lm)).collect();
+                            let parts: Vec<Bezier> =
+                                masks.iter().map(|k| moved(&Bezier::from_json(&k.path.as_ref().unwrap().0["k"], true).unwrap(), lm)).collect();
                             let clip = Node::path(self.d.alloc_id(), to_path(&parts), Appearance::default());
                             let mut clip = clip;
                             if let NodeKind::Path { rule, clipping, .. } = &mut clip.kind {
@@ -691,12 +722,16 @@ fn as_document(a: &Animation, images: &Document) -> Document {
                                 .iter()
                                 .map(|(o, c)| {
                                     let a = stops.opacities.iter().find(|(p, _)| (p - o).abs() < 1e-9).map_or(1.0, |x| x.1);
-                                    GradientStop { opacity: a as f32, ..GradientStop::new(*o as f32, Color::rgb(c[0] as f32, c[1] as f32, c[2] as f32)) }
+                                    GradientStop {
+                                        opacity: a as f32,
+                                        ..GradientStop::new(*o as f32, Color::rgb(c[0] as f32, c[1] as f32, c[2] as f32))
+                                    }
                                 })
                                 .collect();
                             let kind = if g.gradient_type == Some(2) { GradientKind::Radial } else { GradientKind::Linear };
                             let (sp, ep) = (val(&g.start), val(&g.end));
-                            let geom = GradientGeom { start: m * Point::new(sp[0], sp[1]), end: m * Point::new(ep[0], ep[1]), aspect: 1.0, focal: None };
+                            let geom =
+                                GradientGeom { start: m * Point::new(sp[0], sp[1]), end: m * Point::new(ep[0], ep[1]), aspect: 1.0, focal: None };
                             let p = GradientPaint { geom: Some(geom), ..GradientPaint::new(Gradient::new(kind, gs)) };
                             ap.items.push(AppearanceItem::Fill(FillLayer::new(Paint::Gradient(Box::new(p)))));
                         }

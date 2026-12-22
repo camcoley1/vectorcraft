@@ -35,7 +35,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use craft_geom::{Affine, BezPath, FillRule, PathData, Rect};
-use craft_lottie::model::{Asset, Dash as LottieDash, Fill, GradientColors, GradientFill, GradientStroke, Group, Mask, PrecompLayer, Stroke, Transform};
+use craft_lottie::model::{
+    Asset, Dash as LottieDash, Fill, GradientColors, GradientFill, GradientStroke, Group, Mask, PrecompLayer, Stroke, Transform,
+};
 use craft_lottie::{Animated, Animation, Bezier, Layer, LayerContent, Shape, ShapeKind};
 use kurbo::Shape as _;
 use serde_json::{Value, json};
@@ -70,7 +72,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Export Lottie",
         [],
         None,
-        "{path?, artboard?: 0 (0-based; artboards: [i] or range: \"n\" naming one work too), selectedOnly?: false} → {path, bytes, format: lottie, warnings, losses: [{kind, count, note}]}; no path → {dataBase64, …}. One artboard as a still Lottie (Bodymovin JSON) composition: its size rounded up to whole pixels, origin at its top-left corner, y down, 30 frames per second, frame 0 to 1. Written: layers (names, visibility), groups, paths with their holes, solid and linear or radial gradient fills and strokes (width, caps, joins, miter limits, dashes), opacity, blend modes, symbol instances, clipping masks as layer masks, and images up to 4096 × 4096 pixels and 16 MB each (64 MB in all). What Lottie can't hold (type not converted to outlines, gradient meshes, patterns, effects, opacity masks, larger images…) is left out or approximated and counted by kind in warnings and losses. Same as document.export {format: lottie}",
+        "{path?, artboard?: 0 (0-based), artboards?: [i] (naming one artboard), range?: \"n\" (1-based, naming one artboard), selectedOnly?: false} → {path, bytes, format: lottie, warnings, losses: [{kind, count, note}]}; no path → {dataBase64, …}. One artboard as a still Lottie (Bodymovin JSON) composition: its size rounded up to whole pixels, origin at its top-left corner, y down, 30 frames per second, frame 0 to 1. Written: layers (names, visibility), groups, paths with their holes, solid and linear or radial gradient fills and strokes (width, caps, joins, miter limits, dashes), opacity, blend modes, symbol instances, clipping masks as layer masks, and images up to 4096 × 4096 pixels and 16 MB each (64 MB in all). What Lottie can't hold (type not converted to outlines, gradient meshes, patterns, effects, opacity masks, larger images…) is left out or approximated and counted by kind in warnings and losses. Same as document.export {format: lottie}",
         has_doc,
         export_lottie
     )]
@@ -182,7 +184,9 @@ impl Loss {
             }
             Loss::ImageTooLarge => "Images left out for their size (more than 4096 × 4096 pixels or 16 MB, or past 64 MB of images in all)",
             Loss::ImageUnavailable => "Images whose pixels aren't available (linked files not found) left out",
-            Loss::GradientKind => "Conic, diamond, freeform and contour gradients approximated (conic as linear, diamond as radial, the others as one colour)",
+            Loss::GradientKind => {
+                "Conic, diamond, freeform and contour gradients approximated (conic as linear, diamond as radial, the others as one colour)"
+            }
             Loss::GradientSpread => "Repeating and reflecting gradients written to pad past their ends",
             Loss::EllipticalGradient => "Elliptical radial gradients written circular",
             Loss::StrokeAlign => "Strokes aligned inside or outside written centred on the path",
@@ -191,7 +195,7 @@ impl Loss {
             Loss::StrokeGradient => "Gradients along or across strokes written within the stroke",
             Loss::AlignedDashes => "Dashes aligned to corners and path ends written as plain dashes",
             Loss::ConvertedColor => "CMYK and Lab colours written as the RGB colours they show as",
-            Loss::ClipNotPath => "Clipping masks whose clipping object is not a path or compound path left unclipped",
+            Loss::ClipNotPath => "Clipping masks whose clipping region could not be found left unclipped",
             Loss::TemplateLayer => "Template layers left out",
             Loss::DeepNesting => "Groups nested more than 48 deep written flat (their clipping, opacity and blend modes left out)",
             Loss::DeepSymbols => "Symbol instances nested more than 16 deep left out",
@@ -226,14 +230,18 @@ fn export_lottie(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Encode the chosen artboard of `doc` (default the first) as a Lottie file.
 pub(super) fn encode(doc: &Document, p: &Value) -> Result<Encoded> {
-    let pick: ArtboardPick = if p.is_object() { serde_json::from_value(p.clone()).map_err(|e| bad(C, format!("Lottie options: {e}")))? } else { ArtboardPick::default() };
+    let pick: ArtboardPick =
+        if p.is_object() { serde_json::from_value(p.clone()).map_err(|e| bad(C, format!("Lottie options: {e}")))? } else { ArtboardPick::default() };
     let board = pick.one(doc.artboards.len()).map_err(|e| bad(C, e))?;
     let artboard = doc.artboards.get(board).ok_or_else(|| bad(C, format!("no artboard {}", board + 1)))?;
     let (animation, losses, rounded) = build(doc, artboard.rect.abs(), &artboard.name);
     let bytes = animation.to_vec();
     let max = craft_lottie::Limits::default().max_bytes;
     if bytes.len() > max {
-        return Err(bad(C, format!("the Lottie file would be {} MB, more than the {} MB players read: export less art", bytes.len() >> 20, max >> 20)));
+        return Err(bad(
+            C,
+            format!("the Lottie file would be {} MB, more than the {} MB players read: export less art", bytes.len() >> 20, max >> 20),
+        ));
     }
     let mut notes: Vec<Note> = losses.iter().map(|(k, n)| Note::loss(k.warning(*n))).collect();
     if let Some((w, h)) = rounded {
@@ -473,7 +481,9 @@ impl<'a> Builder<'a> {
     /// Whether the file holds as much as craft-lottie reads (with room for the object being made).
     fn full(&self) -> bool {
         const ROOM: usize = 64;
-        self.shapes + ROOM >= self.limits.max_shapes || self.layers + ROOM >= self.limits.max_layers || self.assets.len() + ROOM >= self.limits.max_assets
+        self.shapes + ROOM >= self.limits.max_shapes
+            || self.layers + ROOM >= self.limits.max_layers
+            || self.assets.len() + ROOM >= self.limits.max_assets
     }
 
     fn shape(&mut self, kind: ShapeKind) -> Shape {
@@ -546,6 +556,8 @@ impl<'a> Builder<'a> {
                 let paths: Vec<&PathData> = children.iter().filter_map(|c| c.path_data()).collect();
                 self.path_object(n, &paths, *rule, ctx)
             }
+            // Type marked as a clipping path is not painted: what it clips by is written as masks.
+            NodeKind::Text(_) if n.is_clipping_path() => vec![],
             NodeKind::Text(_) => {
                 self.lose(Loss::Text);
                 vec![]
@@ -621,7 +633,8 @@ impl<'a> Builder<'a> {
         number(&mut layers);
         let id = format!("comp_{}", self.assets.len());
         self.assets.push(Asset { id: Some(id.clone()), name: n.name.clone(), layers: Some(layers), ..Default::default() });
-        let content = LayerContent::Precomp(PrecompLayer { ref_id: Some(id), width: Some(self.size[0]), height: Some(self.size[1]), time_remap: None });
+        let content =
+            LayerContent::Precomp(PrecompLayer { ref_id: Some(id), width: Some(self.size[0]), height: Some(self.size[1]), time_remap: None });
         let mut l = self.layer(n.name.clone(), !n.visible, transform(Affine::IDENTITY, f64::from(n.opacity)), content);
         l.blend_mode = blend_mode(n.blend).or(Some(0));
         if let Some(masks) = masks {
@@ -675,18 +688,15 @@ impl<'a> Builder<'a> {
     /// its clipping path.
     fn clipped(&mut self, n: &Node, children: &[Arc<Node>], ctx: Affine, depth: usize) -> Vec<Out> {
         let Some((clip, rest)) = children.split_first() else { return vec![] };
-        let parts = match &clip.kind {
-            NodeKind::Path { path, rule, .. } => Some((beziers(path, ctx), *rule)),
-            NodeKind::Compound { children, rule } => {
-                Some((children.iter().filter_map(|c| c.path_data()).flat_map(|p| beziers(p, ctx)).collect::<Vec<_>>(), *rule))
-            }
-            _ => None,
-        };
+        // The region the canvas clips by: the path, the compound path, the type's glyph outlines,
+        // or where a group's members overlap.
+        let parts = vectorcraft_render::effects::clip_outline_for_output(clip).map(|(bp, rule)| (beziers(&PathData::from_bezpath(&bp), ctx), rule));
         let mut outs = Vec::new();
         let Some((parts, rule)) = parts else {
-            // Type or a group as the clipping object: the rest is drawn unclipped.
+            // No region to clip by: the rest is drawn unclipped, and the clipping object, which the
+            // canvas doesn't paint, is left out.
             self.lose(Loss::ClipNotPath);
-            for c in children {
+            for c in rest {
                 outs.extend(self.node(c, ctx, depth + 1));
             }
             return vec![self.wrap(n, outs, ctx, Affine::IDENTITY, None)];

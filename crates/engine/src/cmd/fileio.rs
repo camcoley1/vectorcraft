@@ -344,6 +344,6 @@ mod tests_pdflayers;
 mod tests_pdfwebview;
 
 #[cfg(test)]
-mod tests_pdf13;
-#[cfg(test)]
 mod tests_lottie;
+#[cfg(test)]
+mod tests_pdf13;

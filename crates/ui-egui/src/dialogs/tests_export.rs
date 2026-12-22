@@ -674,7 +674,10 @@ fn export_as_cannot_use_a_destination_selected_after_native_revert() {
 fn export_as_lottie_writes_the_active_artboard_with_its_losses() {
     let (mut app, written) = app(2);
     let item = crate::menus::menu_entries(&app).into_iter().find(|e| e.command.as_deref() == Some("document.exportLottie")).unwrap();
-    assert_eq!((item.path[..2].to_vec(), item.label.as_str(), item.enabled), (vec!["File".to_string(), "Export".to_string()], "Export As Lottie…", true));
+    assert_eq!(
+        (item.path[..2].to_vec(), item.label.as_str(), item.enabled),
+        (vec!["File".to_string(), "Export".to_string()], "Export As Lottie…", true)
+    );
     app.run("text.create", json!({"x": 5, "y": 30, "text": "Hi"})).unwrap();
     app.sync_views();
     if let Some(v) = app.view_mut() {
@@ -691,5 +694,9 @@ fn export_as_lottie_writes_the_active_artboard_with_its_losses() {
     for _ in 0..4 {
         frame(&mut app);
     }
-    assert!(written.borrow().iter().any(|(p, _)| p.starts_with("/out/") && p.ends_with(".json")), "{:?}", written.borrow().iter().map(|w| &w.0).collect::<Vec<_>>());
+    assert!(
+        written.borrow().iter().any(|(p, _)| p.starts_with("/out/") && p.ends_with(".json")),
+        "{:?}",
+        written.borrow().iter().map(|w| &w.0).collect::<Vec<_>>()
+    );
 }
