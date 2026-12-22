@@ -1,6 +1,7 @@
 //! Lottie export: the file read back with craft-lottie (geometry, paint, layers, masks,
 //! transforms), each kind of loss counted, the artboard choice, empty, large and deeply nested
 //! documents, and the document and the file drawn to pixels and compared.
+#![cfg(feature = "lottie")]
 
 use std::sync::Arc;
 

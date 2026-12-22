@@ -9,7 +9,7 @@ description = "VectorCraft engine: sessions, history, selection, the command reg
 workspace = true
 
 [features]
-default = ["bundled-fonts", "heif", "craft-objects"]
+default = ["bundled-fonts", "heif", "craft-objects", "lottie"]
 # The fonts vectorcraft-text bundles (see its `bundled-fonts`). Embedders that supply every font at
 # run time (`vectorcraft_text::FontDb::add_font`) build with `default-features = false`.
 bundled-fonts = ["vectorcraft-text/bundled-fonts"]
@@ -22,6 +22,10 @@ heif = ["dep:heic-rs", "dep:rayon"]
 # the feature belongs to the apps, not to a library build of the engine. vectorcraft-ui-egui turns it
 # on for the apps that use its clipboard.
 craft-objects = ["dep:craft-objects", "dep:md-5"]
+# Lottie export (`cmd::fileio::lottie`). craft-lottie reads and writes dotLottie ZIP files too, and
+# zip picks getrandom's wasm source, so, as `craft-objects`, the feature belongs to the apps:
+# vectorcraft-ui-egui turns it on. Without it the format is listed and refused.
+lottie = ["dep:craft-lottie"]
 
 [dependencies]
 craft-codepage = { workspace = true }
@@ -69,8 +73,8 @@ vectorcraft-scriptcheck = { workspace = true }
 vectorcraft-js = { workspace = true }
 # The commands' parameter schemas (schemas.rs).
 vectorcraft-apischema = { workspace = true }
-# Lottie export (cmd/fileio/lottie.rs).
-craft-lottie = { workspace = true }
+# Lottie export (cmd/fileio/lottie.rs), with the `lottie` feature.
+craft-lottie = { workspace = true, optional = true }
 image = { workspace = true }
 craft-image-codecs = { workspace = true }
 craft-psd = { workspace = true }
