@@ -18197,7 +18197,7 @@ message. After a file opens with warnings, an export or Save As to its own path 
 ## IDML import
 
 IDML packages (`.idml`) open and place as editable art, found by their content whatever their extension (a ZIP whose
-first, stored entry is the IDML mimetype). This is a first part: each page of each spread becomes an artboard, the
+first, stored entry is the IDML mimetype). Each page of each spread becomes an artboard, the
 spreads one below the other in the document's order, 36 pt apart, with their spines on one vertical line, so the pages
 of a facing spread stay side by side. Page and item transforms apply, nested ones included; a spread's own transform
 (its place on the pasteboard, a turned view) does not, and a turned view is named in the `warnings`. Rectangles,
@@ -18207,7 +18207,23 @@ strokes keep their swatch, tint, stroke weight, cap, join, miter limit and align
 object style and the styles that one is based on. CMYK, RGB and Lab colours keep their space; named colours become
 global swatches that the paints link to (a name the new document already uses for something else gets a number),
 spot colours spot swatches, and unnamed colours paint without a swatch. Layers keep their names, order, visibility,
-lock and printing; hidden and locked items stay so. Text frames, tables and items anchored in text, placed images
+lock and printing; hidden and locked items stay so. Text frames become area type in their frames, holding their
+story; the frames of one story are threaded in the order their `PreviousTextFrame` and `NextTextFrame` links give
+(frames those leave out follow in page order, and the `warnings` count such a story), and the story flows through
+them when the document opens. Text that fits none of a story's frames stays in its last frame as overset text, and
+the `warnings` count those frames. A frame keeps its columns, gutter, inset (the smallest of uneven insets),
+vertical justification and first baseline, and its own fill and stroke. Each paragraph keeps its alignment (toward
+or away from the spine opens as left or right), indents, space before and after and hyphenation; each run its font
+by family and style name, size, leading (Auto, or the leading another Auto percentage gives), tracking, fill and
+stroke from the swatches, underline, strikethrough, all caps, superscript and subscript, scales, baseline shift and
+rotation, taken from the character range, its character style chain, the paragraph range and its paragraph style
+chain, nearest first. Styles are applied as the attributes they give; the named styles are not added. Fonts that are
+not available are named in the `warnings` and drawn in a substitute. Tables and items anchored in text, footnotes
+and notes, special characters (page numbers, section markers), hyperlinks and cross-references (opened as their
+text), tracked changes (opened as accepted), text variables (opened as their last text), index markers, drop caps,
+paragraph rules, shading and borders, bullets and numbering, tab stops, nested and GREP styles, small caps, skew,
+text wrap, type on a path and stories no frame shows are counted in the `warnings`. A package's stories are read
+up to 4,000,000 characters and 200,000 runs in all. Placed images
 and graphics (their frames stay; linked files are never opened), items on parent pages, gradient and mixed ink fills
 and strokes and swatches, dashed, dotted and striped strokes (opened solid), arrowheads, corner shapes, transparency
 and effects, overprint, nonprinting items, ruler guides and other page item kinds are counted in the `warnings`, one

@@ -64,7 +64,7 @@ pub(super) struct TextState {
     nodes: HashMap<String, NodeId>,
     /// The stories a frame has been made for.
     given: HashSet<String>,
-    /// Paragraph and character styles by `Self`.
+    /// Paragraph and character styles by `Self` and by name.
     para_styles: HashMap<String, Values>,
     char_styles: HashMap<String, Values>,
     chars_left: usize,
@@ -82,9 +82,11 @@ impl TextState {
                 im::StyleKind::Character => &mut s.char_styles,
                 _ => continue,
             };
+            // `BasedOn` names a style by its `Self`, or a built-in style by its name
+            // (`$ID/[No paragraph style]`): both find it.
             for (_, style) in g.styles() {
-                if let Some(id) = style.values.self_id() {
-                    into.entry(id.to_string()).or_insert_with(|| style.values.clone());
+                for key in [style.values.self_id(), style.values.name()].into_iter().flatten() {
+                    into.entry(key.to_string()).or_insert_with(|| style.values.clone());
                 }
             }
         }
@@ -132,7 +134,10 @@ impl Builder {
                 if let Some(story) = it.parent_story() {
                     self.text.named.insert(story.to_string());
                 }
-                if on_page && let Some(id) = it.self_id() && !self.text.links.contains_key(id) {
+                if on_page
+                    && let Some(id) = it.self_id()
+                    && !self.text.links.contains_key(id)
+                {
                     let link = FrameLink {
                         story: it.parent_story().map(str::to_string),
                         previous: it.previous_text_frame().map(str::to_string),
@@ -243,7 +248,8 @@ impl Builder {
     /// counted.
     fn frame_options(&mut self, it: &PageItem, obj: &mut TextObject) {
         let styles = self.style_chain(it);
-        let els: Vec<&El> = it.other("TextFramePreference").into_iter().chain(styles.iter().filter_map(|s| s.child(Local("TextFramePreference")))).collect();
+        let els: Vec<&El> =
+            it.other("TextFramePreference").into_iter().chain(styles.iter().filter_map(|s| s.child(Local("TextFramePreference")))).collect();
         let p = im::TextFramePreferences::from_elements(&els);
         let a = &mut obj.area;
         if let Some(c) = p.column_count.filter(|c| *c >= 1.0) {
@@ -321,6 +327,10 @@ impl Builder {
         if out.cut {
             self.lose(Loss::PastLimits, 1);
         }
+        // One style for each paragraph the runs hold, also when the story was cut short.
+        let count = 1 + out.runs.iter().map(|r| r.text.matches('\n').count()).sum::<usize>();
+        let last = out.paras.last().cloned().unwrap_or_default();
+        out.paras.resize(count, last);
         StoryText { runs: out.runs, paras: out.paras, vertical: story.vertical() }
     }
 
@@ -684,7 +694,6 @@ pub(super) fn overflow_note(doc: &Document) -> Option<String> {
             over += 1;
         }
     });
-    (over > 0).then(|| {
-        format!("IDML text that does not fit its frames was kept as overset text after the end of the last frame of its story ({over})")
-    })
+    (over > 0)
+        .then(|| format!("IDML text that does not fit its frames was kept as overset text after the end of the last frame of its story ({over})"))
 }

@@ -33,6 +33,8 @@ use super::load::err;
 use crate::Result;
 
 mod text;
+#[cfg(test)]
+pub(crate) use text::MAX_CHARS;
 
 /// The largest package read, in bytes. A page-layout package of art without its images is far
 /// smaller; the parts are read within [`LIMITS`] besides.
@@ -116,15 +118,15 @@ impl Loss {
             Loss::MissingStories => format!("IDML text frames whose story the package lacks were opened empty ({n})"),
             Loss::UnplacedStories => format!("IDML stories that no text frame shows were left out ({n})"),
             Loss::BrokenThreads => {
-                format!("IDML threaded text frames whose links did not agree were threaded in page order ({n} stories)")
+                format!("IDML threaded text frames whose links did not agree were threaded in page order, stories ({n})")
             }
             Loss::FrameOptions => format!(
-                "IDML text frame options VectorCraft does not have were left out: uneven insets (the smallest was used), auto-sizing, fixed, flexible or balanced columns, column rules, ignoring text wrap ({n} frames)"
+                "IDML text frame options VectorCraft does not have were left out: uneven insets, which take the smallest, auto-sizing, fixed, flexible or balanced columns, column rules and ignoring text wrap, frames ({n})"
             ),
             Loss::TextOnPath => format!("IDML type on a path was left out ({n})"),
             Loss::TextWrap => format!("IDML text wrap around items was left out ({n})"),
             Loss::SpecialCharacters => {
-                format!("IDML special characters (page numbers, section markers, indent-to-here and others) were left out of the text ({n})")
+                format!("IDML special characters such as page numbers, section markers and indent-to-here were left out of the text ({n})")
             }
             Loss::Footnotes => format!("IDML footnotes, endnotes and notes were left out of the text ({n})"),
             Loss::TrackedChanges => format!("IDML tracked changes were opened as accepted: deleted text left out, added text kept ({n})"),
@@ -133,13 +135,13 @@ impl Loss {
             Loss::TextVariables => format!("IDML text variables were opened as the text they last showed ({n})"),
             Loss::Markers => format!("IDML index markers, bookmarks and hyperlink destinations in text were left out ({n})"),
             Loss::ParagraphFeatures => format!(
-                "IDML drop caps, paragraph rules, shading and borders, bullets and numbering, tab stops and nested or GREP styles were left out ({n} paragraph ranges)"
+                "IDML drop caps, paragraph rules, shading and borders, bullets and numbering, tab stops and nested or GREP styles were left out, paragraph ranges ({n})"
             ),
             Loss::BindingAlignment => {
-                format!("IDML alignment toward or away from the spine was opened as left or right alignment ({n} paragraph ranges)")
+                format!("IDML alignment toward or away from the spine was opened as left or right alignment, paragraph ranges ({n})")
             }
             Loss::CharacterFeatures => {
-                format!("IDML small caps, skew and OpenType positions were left out ({n} character ranges)")
+                format!("IDML small caps, skew and OpenType positions were left out, character ranges ({n})")
             }
             Loss::Tables => format!("IDML tables were left out with their text ({n})"),
             Loss::Graphics => format!("IDML placed images and graphics were left out ({n}); their frames were kept"),

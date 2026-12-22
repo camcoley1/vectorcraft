@@ -918,7 +918,7 @@ fn warnings_of(r: &Value) -> Vec<String> {
 #[test]
 fn a_text_frame_opens_as_area_type_with_its_story_and_formatting() {
     let mut p = letter(vec![frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[], vec![])]);
-    p.colors.push(color("Color/u7", "Ocean", "CMYK", "100 20 0 10"));
+    p.colors.push(color("Color/u7", "Lagoon", "CMYK", "100 20 0 10"));
     p.stories.push(story(
         "st1",
         vec![
@@ -948,7 +948,7 @@ fn a_text_frame_opens_as_area_type_with_its_story_and_formatting() {
     let first = &obj.runs[0].style;
     assert_eq!((first.font_family.as_str(), first.font_style.as_str()), ("Test Serif", "Bold"));
     assert_eq!((first.size, first.leading, first.tracking), (18.0, Some(22.0), 50.0));
-    assert!(matches!(&first.fill, Paint::Solid { swatch: Some(name), .. } if name == "Ocean"), "{:?}", first.fill);
+    assert!(matches!(&first.fill, Paint::Solid { swatch: Some(name), .. } if name == "Lagoon"), "{:?}", first.fill);
     let last = &obj.runs.last().unwrap().style;
     assert!(last.size < first.size, "the second paragraph keeps its own size");
     // Text with no colour of its own is black.
@@ -975,7 +975,13 @@ fn text_attributes_resolve_through_ranges_and_style_chains() {
         }
         with_props(e, pr)
     };
-    p.para_styles.push(style("ParagraphStyle", "ParagraphStyle/Base", None, &[("PointSize", "30"), ("Justification", "RightAlign")], &[("AppliedFont", "Base Face")]));
+    p.para_styles.push(style(
+        "ParagraphStyle",
+        "ParagraphStyle/Base",
+        None,
+        &[("PointSize", "30"), ("Justification", "RightAlign")],
+        &[("AppliedFont", "Base Face")],
+    ));
     p.para_styles.push(style("ParagraphStyle", "ParagraphStyle/Body", Some("ParagraphStyle/Base"), &[("PointSize", "11")], &[]));
     p.char_styles.push(style("CharacterStyle", "CharacterStyle/Strong", None, &[("FontStyle", "Bold"), ("Tracking", "25")], &[]));
     p.stories.push(story(
@@ -1070,14 +1076,16 @@ fn text_frame_options_map_to_area_type_options() {
         .with_attr("VerticalJustification", "CenterAlign")
         .with_attr("FirstBaselineOffset", "LeadingOffset")
         .with_attr("InsetSpacing", "6");
-    let uneven = El::new("TextFramePreference").with_attr("AutoSizingType", "HeightOnly").with_child(El::new("Properties").with_child(
-        El::new("InsetSpacing")
-            .with_attr("type", "list")
-            .with_child(El::new("ListItem").with_attr("type", "unit").with_text("4"))
-            .with_child(El::new("ListItem").with_attr("type", "unit").with_text("8"))
-            .with_child(El::new("ListItem").with_attr("type", "unit").with_text("4"))
-            .with_child(El::new("ListItem").with_attr("type", "unit").with_text("8")),
-    ));
+    let uneven = El::new("TextFramePreference").with_attr("AutoSizingType", "HeightOnly").with_child(
+        El::new("Properties").with_child(
+            El::new("InsetSpacing")
+                .with_attr("type", "list")
+                .with_child(El::new("ListItem").with_attr("type", "unit").with_text("4"))
+                .with_child(El::new("ListItem").with_attr("type", "unit").with_text("8"))
+                .with_child(El::new("ListItem").with_attr("type", "unit").with_text("4"))
+                .with_child(El::new("ListItem").with_attr("type", "unit").with_text("8")),
+        ),
+    );
     let mut p = letter(vec![
         frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[], vec![pref]),
         frame("t2", "st2", [-200.0, -256.0, -100.0, -56.0], &[], vec![uneven]),
@@ -1098,7 +1106,13 @@ fn text_frame_options_map_to_area_type_options() {
 /// A text frame's own fill and stroke paint its type path, behind the text.
 #[test]
 fn a_text_frame_keeps_its_fill_and_stroke() {
-    let mut p = letter(vec![frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[("FillColor", "Color/Paper"), ("StrokeColor", "Color/Black"), ("StrokeWeight", "2")], vec![])]);
+    let mut p = letter(vec![frame(
+        "t1",
+        "st1",
+        [-346.0, -256.0, -246.0, -56.0],
+        &[("FillColor", "Color/Paper"), ("StrokeColor", "Color/Black"), ("StrokeWeight", "2")],
+        vec![],
+    )]);
     p.stories.push(story("st1", vec![para(&[], vec![content("boxed")])]));
     let (doc, _) = import(&p.bytes());
     let t = texts(&doc);
@@ -1114,7 +1128,13 @@ fn a_text_frame_keeps_its_fill_and_stroke() {
 #[test]
 fn what_text_holds_that_is_not_read_is_counted_by_kind() {
     let mut p = letter(vec![
-        frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[], vec![El::new("TextWrapPreference").with_attr("TextWrapMode", "BoundingBoxTextWrap")]),
+        frame(
+            "t1",
+            "st1",
+            [-346.0, -256.0, -246.0, -56.0],
+            &[],
+            vec![El::new("TextWrapPreference").with_attr("TextWrapMode", "BoundingBoxTextWrap")],
+        ),
         frame("t2", "gone", [-200.0, -256.0, -100.0, -56.0], &[], vec![]),
         rect("tp", [0.0, 0.0, 10.0, 10.0], &[("StrokeColor", "Color/Black")]),
     ]);
@@ -1125,24 +1145,22 @@ fn what_text_holds_that_is_not_read_is_counted_by_kind() {
     ace.children.push(craft_idml::Node::Pi { target: "ACE".into(), data: "18".into() });
     p.stories.push(story(
         "st1",
-        vec![
-            para(
-                &[("DropCapCharacters", "1"), ("DropCapLines", "2"), ("Justification", "ToBindingSide")],
-                vec![chars(
-                    &[("Capitalization", "SmallCaps")],
-                    &[],
-                    vec![
-                        content("Page "),
-                        ace,
-                        El::new("HyperlinkTextSource").with_attr("Self", "h1").with_child(content("link")),
-                        El::new("Change").with_attr("ChangeType", "DeletedText").with_child(content("GONE")),
-                        El::new("Change").with_attr("ChangeType", "InsertedText").with_child(content(" added")),
-                        El::new("Footnote").with_child(para(&[], vec![content("NOTE")])),
-                        El::new("TextVariableInstance").with_attr("Self", "v1").with_attr("ResultText", " 2026"),
-                    ],
-                )],
-            ),
-        ],
+        vec![para(
+            &[("DropCapCharacters", "1"), ("DropCapLines", "2"), ("Justification", "ToBindingSide")],
+            vec![chars(
+                &[("Capitalization", "SmallCaps")],
+                &[],
+                vec![
+                    content("Page "),
+                    ace,
+                    El::new("HyperlinkTextSource").with_attr("Self", "h1").with_child(content("link")),
+                    El::new("Change").with_attr("ChangeType", "DeletedText").with_child(content("GONE")),
+                    El::new("Change").with_attr("ChangeType", "InsertedText").with_child(content(" added")),
+                    El::new("Footnote").with_child(para(&[], vec![content("NOTE")])),
+                    El::new("TextVariableInstance").with_attr("Self", "v1").with_attr("ResultText", " 2026"),
+                ],
+            )],
+        )],
     ));
     p.stories.push(story("st5", vec![para(&[], vec![content("never shown")])]));
     let (doc, w) = import(&p.bytes());
@@ -1203,12 +1221,10 @@ fn grouped_frames_are_placed_and_disagreeing_links_are_threaded_in_page_order() 
 #[test]
 fn damaged_text_values_open_within_range() {
     let mut p = letter(vec![frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[], vec![])]);
-    p.para_styles.push(
-        with_props(
-            El::new("ParagraphStyle").with_attr("Self", "ParagraphStyle/Loop").with_attr("PointSize", "1e400"),
-            vec![El::new("BasedOn").with_attr("type", "object").with_text("ParagraphStyle/Loop")],
-        ),
-    );
+    p.para_styles.push(with_props(
+        El::new("ParagraphStyle").with_attr("Self", "ParagraphStyle/Loop").with_attr("PointSize", "1e400"),
+        vec![El::new("BasedOn").with_attr("type", "object").with_text("ParagraphStyle/Loop")],
+    ));
     p.stories.push(story(
         "st1",
         vec![para(
@@ -1222,4 +1238,51 @@ fn damaged_text_values_open_within_range() {
     assert!(st.size > 0.0 && st.size <= 1296.0);
     assert!(st.tracking.is_finite() && st.h_scale > 0.0 && st.baseline_shift.abs() <= 1296.0 && st.leading.is_none_or(|l| l > 0.0), "{st:?}");
     assert_eq!(obj.plain_text(), "xy", "control characters are left out");
+}
+
+/// A package DesignCraft's exporter wrote (`designcraft-text.idml`, see `ASSETS.md`): the
+/// threaded body story flows from page 1 into page 2 with the heading's size, colour and
+/// centring, the caption keeps its own frame, and the styles DesignCraft writes, based on its
+/// built-in paragraph style by name, give the font and the size of the rest.
+#[test]
+fn a_package_designcraft_wrote_opens_with_its_threaded_text() {
+    let bytes = include_bytes!("../../../tests/fixtures/idml/designcraft-text.idml");
+    let (s, r) = open(bytes);
+    let doc = &s.doc().unwrap().doc;
+    let t = texts(doc);
+    assert_eq!(t.len(), 3, "{:#?}", warnings_of(&r));
+    assert_eq!(doc.text_threads.len(), 1);
+    let thread: Vec<&vectorcraft_doc::TextObject> = doc.text_threads[0].iter().filter_map(|id| doc.node(*id)).map(text_of).collect();
+    assert_eq!(thread.len(), 2);
+    let story: String = thread.iter().map(|t| t.plain_text()).collect();
+    assert!(story.starts_with("Heading\nword0 word1"), "{story:?}");
+    assert!(story.trim_end().ends_with("word79"), "{story:?}");
+    assert!(!thread[1].plain_text().is_empty(), "the body continues on page 2");
+    // The frames lie on their pages: the first on the first artboard, the second on the second.
+    let on = |t: &vectorcraft_doc::TextObject, a: usize| doc.artboards[a].rect.contains(t.area_frame().unwrap().control_bounds().unwrap().center());
+    assert!(on(thread[0], 0) && on(thread[1], 1));
+    let head = &thread[0].runs[0].style;
+    let body = &thread[0].runs.last().unwrap().style;
+    assert!(head.size > body.size, "{head:?} {body:?}");
+    // New documents have an "Ocean" gradient, so the package's Ocean colour takes a number.
+    assert!(matches!(&head.fill, Paint::Solid { swatch: Some(n), .. } if n.starts_with("Ocean")), "{:?}", head.fill);
+    assert_eq!(thread[0].para_at(0).justify, vectorcraft_doc::Justify::Center);
+    assert_eq!(body.font_family, "Source Serif 4", "the font of DesignCraft's built-in paragraph style");
+    assert_eq!(body.size, 12.0);
+    let caption = t.iter().map(|n| text_of(n)).find(|t| t.plain_text() == "Caption");
+    assert!(caption.is_some());
+}
+
+/// Story text is read up to the import's limit of characters; the rest is left out and the
+/// warnings say so.
+#[test]
+fn story_text_past_the_limit_is_left_out_and_named() {
+    let mut p = letter(vec![frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[], vec![])]);
+    let long = "x".repeat(super::idml::MAX_CHARS + 10);
+    p.stories.push(story("st1", vec![para(&[], vec![content(&long), br(), content("after")])]));
+    let (doc, w) = import(&p.bytes());
+    let t = texts(&doc);
+    let kept = text_of(&t[0]).plain_text().chars().count();
+    assert!(kept <= super::idml::MAX_CHARS && kept > 0, "{kept}");
+    assert!(count(&w, "IDML content past the import limits").is_some(), "{w:#?}");
 }
