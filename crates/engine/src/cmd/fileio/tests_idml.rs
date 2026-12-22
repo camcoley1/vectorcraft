@@ -121,7 +121,7 @@ fn spread(id: &str, children: Vec<El>) -> El {
 fn item(kind: &str, id: &str, attrs: &[(&str, &str)], geometry: Option<PathGeometry>, children: Vec<El>) -> El {
     let mut el = El::new(kind).with_attr("Self", id);
     for (k, v) in attrs {
-        el = el.with_attr(*k, *v);
+        el = el.with_attr(k, *v);
     }
     let mut el = with_props(el, geometry.map(|g| vec![g.to_el()]).unwrap_or_default());
     for c in children {

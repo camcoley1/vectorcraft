@@ -277,10 +277,10 @@ impl Builder {
             let to_doc = Affine::translate(*offset);
             for item in spread.items() {
                 let layer = item.item_layer().and_then(|l| self.layer_index.get(l)).copied().unwrap_or(0);
-                if let Some(node) = self.item(item, to_doc, 0) {
-                    if let Some(l) = self.layers.get_mut(layer) {
-                        l.kids.push(node);
-                    }
+                if let Some(node) = self.item(item, to_doc, 0)
+                    && let Some(l) = self.layers.get_mut(layer)
+                {
+                    l.kids.push(node);
                 }
             }
             let guides = spread.pages().map(|p| p.guides().count()).sum();
