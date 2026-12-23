@@ -394,7 +394,9 @@ fn transforms_written_are_the_matrices_given() {
         Affine::new([0.0, 2.0, -3.0, 0.0, 1.0, 1.0]),
     ] {
         let back = matrix(&super::lottie::transform(m, 1.0));
-        assert!(m.as_coeffs().iter().zip(back.as_coeffs()).all(|(x, y)| (x - y).abs() < 1e-5), "{m:?} → {back:?}");
+        for (x, y) in m.as_coeffs().into_iter().zip(back.as_coeffs()) {
+            assert!((x - y).abs() < 1e-5, "{m:?} → {back:?}");
+        }
     }
 }
 
