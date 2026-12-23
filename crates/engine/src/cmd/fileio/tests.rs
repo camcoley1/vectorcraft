@@ -647,6 +647,11 @@ fn export_params_list_every_format_the_command_writes() {
             assert!(refused.iter().any(|r| r.starts_with("dwg: ")), "{command} wrote DWG: {written:?}");
             listed.retain(|f| f != "dwg");
         }
+        // Builds without the engine's `lottie` feature list Lottie and refuse it by name.
+        if !cfg!(feature = "lottie") {
+            assert!(refused.iter().any(|r| r.starts_with("lottie: ") && r.contains("not in this build")), "{command}: {refused:?}");
+            listed.retain(|f| f != "lottie");
+        }
         assert_eq!(listed, written, "{command}; refused: {refused:?}");
     }
 }
