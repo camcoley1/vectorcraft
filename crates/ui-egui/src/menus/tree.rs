@@ -106,6 +106,7 @@ fn built_in_tree(english_names: bool, listed: &Listed) -> Vec<(&'static str, Vec
                         c("Export As…", "file.exportAs"),
                         c("Export As SVG…", "file.export.svg"),
                         c("Export As PNG…", "file.export.png"),
+                        c("Export As Lottie…", "document.exportLottie"),
                         c("Save for Web (Legacy)…", "file.saveForWeb"),
                     ],
                 ),

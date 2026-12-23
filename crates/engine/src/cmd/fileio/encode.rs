@@ -1294,6 +1294,7 @@ fn encode_files(doc: &Document, f: &Format, p: &Value, base: LinkBase<'_>) -> Re
         "pict" => return super::metafile::encode(doc, p, use_artboards, vectorcraft_metafile::Kind::Pict),
         "hpgl" => return super::hpgl::encode(doc, p, use_artboards),
         "cmx" => return super::cmx::encode(doc, f, p, use_artboards),
+        "lottie" => return super::lottie::encode(doc, p),
         "ai" => return super::save::encode_ai(C, f, doc, p),
         "pdf" => {
             let (bytes, notes) = super::pdf::encode(C, doc, p)?;

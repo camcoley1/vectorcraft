@@ -21,6 +21,8 @@
 //!   32-bit coordinates, open and place.
 //! - `cmx`: `.cmx` export (a page for each chosen artboard, a layer for each layer with art on it).
 //! - `hpgl`: HP-GL export options and plots.
+//! - `lottie`: Lottie export, one artboard as a one-frame composition, `document.exportLottie`
+//!   (with the `lottie` feature; without it the format is listed and refused).
 //! - `importer`: files that importer plug-ins open (`document.open {importer}`, and extensions no
 //!   built-in format reads).
 //! - `mesh3d`: 3D assets as OBJ, glTF, USDA and USDZ mesh files (`assets.export3D`).
@@ -50,6 +52,12 @@ pub(crate) mod importer;
 pub mod jxlread;
 mod legacy_ai;
 mod load;
+#[cfg(feature = "lottie")]
+pub mod lottie;
+/// Builds without the `lottie` feature: the format is listed and refused.
+#[cfg(not(feature = "lottie"))]
+#[path = "fileio/lottie_off.rs"]
+pub mod lottie;
 mod mesh3d;
 pub(crate) use load::{
     MAX_RASTER_ALLOC, file_clipped, has_dcs_identity, image_clip, pixels_png, preview_dcs_clip, preview_dcs_key, preview_dcs_stamps,
@@ -344,5 +352,7 @@ mod tests_pdflayers;
 #[cfg(test)]
 mod tests_pdfwebview;
 
+#[cfg(test)]
+mod tests_lottie;
 #[cfg(test)]
 mod tests_pdf13;

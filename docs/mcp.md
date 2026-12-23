@@ -18257,6 +18257,31 @@ ink's color changed (at 0% as white), a spot swatch without a name opens as a pr
 not known is written as black at its tint. The `warnings` name each of these losses the document had. A coordinate
 past the 32-bit range, and a file larger than the CMX import reads, are refused with a message.
 
+## Lottie export
+
+`document.exportLottie` (also `document.export {format: "lottie"}`, a `.json` path, File › Export › Export As Lottie…,
+and `vectorcraft-cli convert IN OUT.json`) writes one artboard as a still Lottie (Bodymovin JSON) composition through
+craft-lottie's document model. The artboard is `artboard` (or `artboards: [i]` / `range: "n"` naming one; several are
+refused), default the first; the window's menu item uses the active artboard. The composition is the artboard: its
+top-left corner is the origin, one point is one pixel, y runs down, and its width and height are the artboard's rounded
+up to whole pixels (a setting note says so when they were rounded). It is 30 frames per second from frame 0 to 1: one
+frame, nothing animated. Each top-level layer is a Lottie layer with its name and visibility (hidden layers and objects
+are written hidden). Groups, paths and compound paths with their holes and fill rule, solid and linear or radial
+gradient fills and strokes (radial focal points as the highlight; colours as sRGB), stroke width, caps, joins, miter
+limits and dashes, and the opacity of objects, fills and strokes are kept. An object with a blend mode is a layer of
+its own with that mode; a clip group or clipping layer is a precomposition layer whose masks are the region its clipping object clips by
+(a path, a compound path, type's glyph outlines, or where a group's members overlap), each part added or subtracted so holes stay holes. A symbol instance moved, turned or mirrored keeps its transform as
+its group's; one scaled, skewed or with 9-slice guides is placed as the canvas places it. Images are image layers,
+embedded as PNG or JPEG, when they have at most 4096 × 4096 pixels and 16 MB each and 64 MB together. Live effects
+and symbols are baked as for the other vector exports. Everything else is left out or approximated and counted by kind,
+one warning per kind as `<what>: <count>`: type not converted to outlines, gradient meshes, patterns, effects,
+opacity masks, knockout groups, translucent groups, layers and objects that paint more than once (Lottie puts their
+opacity on each fill and stroke in them), images over the limits or unavailable, conic, diamond, freeform and contour gradients, repeating and
+elliptical gradients, strokes aligned inside or outside, arrowheads, variable-width strokes, gradients along strokes,
+dashes aligned to corners, CMYK and Lab colours, clipping objects without a region, template layers, nesting past 48 groups or 16
+symbols, and objects past 2,000,000 shapes or 100,000 layers. `document.exportLottie` also returns them as `losses:
+[{kind, count, note}]`.
+
 ## Printing
 
 `print.setup {settings?}` keeps print settings with the document (one undo step; without `settings` it answers the

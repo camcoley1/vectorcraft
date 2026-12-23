@@ -71,6 +71,26 @@ pub fn export(app: &mut VectorcraftApp, format: Option<&str>, path: Option<Strin
     export_with_crop(app, format, path, params, fileio::selection_doc)
 }
 
+/// File › Export › Export As Lottie… and `document.exportLottie` in the window: one artboard (the
+/// active one unless `params` names one) as a still Lottie file, written to `path` in `params`, else
+/// to a picked file, as [`export`] writes it. What the file can't hold is in the status bar and
+/// `warnings`, counted by kind, and in `losses` as `document.exportLottie` gives them.
+pub fn export_lottie(app: &mut VectorcraftApp, params: &Value) -> Result<Value, String> {
+    let mut params = if params.is_object() { params.clone() } else { json!({}) };
+    let n = app.session.active().map_or(0, |d| d.doc.artboards.len());
+    let named = fileio::ARTBOARD_PARAMS.iter().any(|k| !params[*k].is_null());
+    if !named && n > 0 {
+        params["artboard"] = json!(crate::panels::artboards::selected(app, n));
+    }
+    let path = params.get("path").and_then(Value::as_str).map(str::to_string);
+    let mut r = export(app, Some("lottie"), path, &params)?;
+    let warnings: Vec<String> = r["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    if r.is_object() && r.get("pending").is_none() {
+        r["losses"] = fileio::lottie::losses_of(&warnings);
+    }
+    Ok(r)
+}
+
 /// Prepare and write an export using `crop` to measure and isolate the selection.
 fn export_with_crop(
     app: &mut VectorcraftApp,

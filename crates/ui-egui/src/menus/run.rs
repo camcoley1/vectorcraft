@@ -333,6 +333,8 @@ fn run_ui_part2(app: &mut VectorcraftApp, id: &str, p: &Value) -> Option<Result<
             })
         }
         "file.export.png" => io::export(app, Some("png"), s("path"), p),
+        // File › Export › Export As Lottie…: the active artboard, to `path` or a picked file.
+        "document.exportLottie" => io::export_lottie(app, p),
         "file.documentSetup" => crate::dialogs::open_document_setup(app),
         "edit.preferences" => {
             crate::prefs_dialog::open(app, s("category").as_deref());
