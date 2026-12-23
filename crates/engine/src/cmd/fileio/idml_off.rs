@@ -9,7 +9,7 @@ use super::load::err;
 use crate::Result;
 
 /// The IDML package mimetype, the first stored entry of every package.
-pub(super) const MIMETYPE: &str = "application/vnd.adobe.indesign-idml-package";
+pub(super) const MIMETYPE: &str = "application/vnd.adobe.indesign-idml-package"; // brand-ok: shared MIME type
 
 /// Is `bytes` an IDML package (a ZIP whose first entry is `mimetype` holding [`MIMETYPE`])? Kept
 /// here so such a file is still recognised and refused by name rather than as an unknown file.
