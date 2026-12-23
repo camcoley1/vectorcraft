@@ -13,9 +13,10 @@
 //! warnings once the frames have been flowed ([`overflow_note`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
+use craft_idml::El;
 use craft_idml::model::{self as im, ContainerKind, ContentPart, ItemKind, PageItem, Range, Spread, Story, TextNode, TrackedChangeKind, Values};
-use craft_idml::{El, Local};
 use kurbo::{Affine, Point};
 use vectorcraft_color::Paint;
 use vectorcraft_doc::appearance::Appearance;
@@ -33,6 +34,82 @@ pub(crate) const MAX_RUNS: usize = 200_000;
 const MAX_TEXT_DEPTH: usize = 64;
 /// The most fonts named in the missing-font warning; the rest are counted.
 const NAMED_FONTS: usize = 10;
+/// The paragraph style of text that names none.
+const DEFAULT_PARAGRAPH_STYLE: &str = "ParagraphStyle/$ID/[No paragraph style]";
+
+/// How [`Builder::para_style`] and [`Builder::char_style`] read a style key: [`Values::value`],
+/// [`Values::num`], [`Values::boolean`] or [`Values::prop_el`].
+#[derive(Clone, Copy)]
+enum Read {
+    Value,
+    Num,
+    Bool,
+    El,
+}
+
+/// Every key [`Builder::para_style`] and [`Builder::char_style`] read, and how. A key read there
+/// must be listed here, or styles will not give it.
+const STYLE_KEYS: &[(&str, Read)] = &[
+    ("Justification", Read::Value),
+    ("ParagraphDirection", Read::Value),
+    ("BulletsAndNumberingListType", Read::Value),
+    ("LeftIndent", Read::Num),
+    ("RightIndent", Read::Num),
+    ("FirstLineIndent", Read::Num),
+    ("SpaceBefore", Read::Num),
+    ("SpaceAfter", Read::Num),
+    ("DropCapCharacters", Read::Num),
+    ("DropCapLines", Read::Num),
+    ("Hyphenation", Read::Bool),
+    ("RuleAbove", Read::Bool),
+    ("RuleBelow", Read::Bool),
+    ("ParagraphShadingOn", Read::Bool),
+    ("ParagraphBorderOn", Read::Bool),
+    ("TabList", Read::El),
+    ("AllNestedStyles", Read::El),
+    ("AllGREPStyles", Read::El),
+    ("AppliedFont", Read::Value),
+    ("FontStyle", Read::Value),
+    ("Leading", Read::Value),
+    ("Capitalization", Read::Value),
+    ("Position", Read::Value),
+    ("FillColor", Read::Value),
+    ("StrokeColor", Read::Value),
+    ("PointSize", Read::Num),
+    ("AutoLeading", Read::Num),
+    ("Tracking", Read::Num),
+    ("BaselineShift", Read::Num),
+    ("HorizontalScale", Read::Num),
+    ("VerticalScale", Read::Num),
+    ("CharacterRotation", Read::Num),
+    ("Skew", Read::Num),
+    ("FillTint", Read::Num),
+    ("StrokeTint", Read::Num),
+    ("StrokeWeight", Read::Num),
+    ("Underline", Read::Bool),
+    ("StrikeThru", Read::Bool),
+];
+
+/// `levels` (nearest first) as one level that reads the same for every key of [`STYLE_KEYS`]:
+/// each key taken, as written, from the nearest level where it reads as something. Reading a run
+/// through a few flattened levels costs the same however long and large its style chains are.
+fn flatten(levels: &[&Values]) -> Values {
+    let mut out = Values::default();
+    for &(key, how) in STYLE_KEYS {
+        let found = levels.iter().find(|v| match how {
+            Read::Value => v.value(key).is_some(),
+            Read::Num => v.num(key).is_some(),
+            Read::Bool => v.boolean(key).is_some(),
+            Read::El => v.prop_el(key).is_some(),
+        });
+        match (found, how) {
+            (Some(v), Read::El) => out.properties.extend(v.prop_el(key).cloned()),
+            (Some(v), _) => out.attrs.extend(v.prop(key).map(|raw| (key.to_string(), raw))),
+            (None, _) => {}
+        }
+    }
+    out
+}
 
 /// A story made into type: its runs and one paragraph style for each paragraph.
 pub(super) struct StoryText {
@@ -67,6 +144,9 @@ pub(super) struct TextState {
     /// Paragraph and character styles by `Self` and by name.
     para_styles: HashMap<String, Values>,
     char_styles: HashMap<String, Values>,
+    /// Each style chain flattened ([`flatten`]), by kind (`true`: character styles) and the
+    /// `Self` or name it starts from.
+    flat: HashMap<(bool, String), Rc<Values>>,
     chars_left: usize,
     runs_left: usize,
     /// Story content of other kinds, by element name.
@@ -99,6 +179,8 @@ impl TextState {
 #[derive(Clone)]
 struct Ctx<'a> {
     para_values: Option<&'a Values>,
+    /// The paragraph range's values and its paragraph style chain, flattened ([`flatten`]).
+    para_flat: Rc<Values>,
     para: ParaStyle,
     style: CharStyle,
 }
@@ -248,9 +330,7 @@ impl Builder {
     /// counted.
     fn frame_options(&mut self, it: &PageItem, obj: &mut TextObject) {
         let styles = self.style_chain(it);
-        let els: Vec<&El> =
-            it.other("TextFramePreference").into_iter().chain(styles.iter().filter_map(|s| s.child(Local("TextFramePreference")))).collect();
-        let p = im::TextFramePreferences::from_elements(&els);
+        let p = frame_preferences(it.other("TextFramePreference"), &styles.frame);
         let a = &mut obj.area;
         if let Some(c) = p.column_count.filter(|c| *c >= 1.0) {
             a.columns = (c.round() as usize).min(vectorcraft_doc::text::AreaOptions::MAX_ROWS_COLUMNS);
@@ -292,9 +372,8 @@ impl Builder {
     /// The character style of text that sets nothing: the package's default paragraph style's
     /// character attributes, else VectorCraft's default type in black.
     fn base_style(&mut self) -> CharStyle {
-        let chain = self.chain(&self.text.para_styles, Some("ParagraphStyle/$ID/[No paragraph style]"));
-        let vals: Vec<&Values> = chain.iter().collect();
-        self.char_style(&vals)
+        let flat = self.flat_chain(false, Some(DEFAULT_PARAGRAPH_STYLE));
+        self.char_style(&[&*flat])
     }
 
     /// The style `id` in `styles` and the styles it is based on, nearest first.
@@ -316,8 +395,7 @@ impl Builder {
     fn story_text(&mut self, story: &Story) -> StoryText {
         let mut out = Out { runs: Vec::new(), paras: Vec::new(), para_open: true, cut: false };
         let rtl = story.right_to_left();
-        let default_chain = self.chain(&self.text.para_styles, Some("ParagraphStyle/$ID/[No paragraph style]"));
-        let ctx = self.para_ctx(None, &default_chain, rtl);
+        let ctx = self.para_ctx(None, rtl);
         self.walk(&story.children, &ctx, &mut out, 0, rtl);
         // The paragraph after the last break, empty, takes the last style in force.
         if out.para_open {
@@ -346,8 +424,7 @@ impl Builder {
             }
             match n {
                 TextNode::Paragraph(r) => {
-                    let chain = self.chain(&self.text.para_styles, r.paragraph_style());
-                    let inner = self.para_ctx(Some(r), &chain, rtl);
+                    let inner = self.para_ctx(Some(r), rtl);
                     self.walk(&r.children, &inner, out, depth + 1, rtl);
                 }
                 TextNode::Character(r) => {
@@ -401,27 +478,43 @@ impl Builder {
         }
     }
 
-    /// The context of paragraph range `r` (or of text outside any, for `None`) styled by `chain`.
-    fn para_ctx<'a>(&mut self, r: Option<&'a Range>, chain: &[Values], rtl: bool) -> Ctx<'a> {
-        let vals: Vec<&Values> = r.map(|r| &r.values).into_iter().chain(chain.iter()).collect();
-        let para = self.para_style(&vals, rtl);
-        let style = self.char_style(&vals);
-        Ctx { para_values: r.map(|r| &r.values), para, style }
+    /// The context of paragraph range `r` (or of text outside any, for `None`): the range's
+    /// values, then its paragraph style chain (outside any range, the default paragraph style's).
+    fn para_ctx<'a>(&mut self, r: Option<&'a Range>, rtl: bool) -> Ctx<'a> {
+        let para_flat = match r {
+            Some(r) => {
+                let chain = self.flat_chain(false, r.paragraph_style());
+                Rc::new(flatten(&[&r.values, &*chain]))
+            }
+            None => self.flat_chain(false, Some(DEFAULT_PARAGRAPH_STYLE)),
+        };
+        let para = self.para_style(&[&*para_flat], rtl);
+        let style = self.char_style(&[&*para_flat]);
+        Ctx { para_values: r.map(|r| &r.values), para_flat, para, style }
     }
 
-    /// The context of character range `r` inside `ctx`.
+    /// The context of character range `r` inside `ctx`: the range's values, its character style
+    /// chain, then the paragraph's ([`Ctx::para_flat`]).
     fn char_ctx<'a>(&mut self, r: &'a Range, ctx: &Ctx<'a>) -> Ctx<'a> {
-        let chain = self.chain(&self.text.char_styles, r.character_style());
-        let para_chain = self.chain(&self.text.para_styles, ctx.para_values.and_then(|v| v.get("AppliedParagraphStyle")));
-        let default_chain;
-        let para_chain = if ctx.para_values.is_some() {
-            para_chain
-        } else {
-            default_chain = self.chain(&self.text.para_styles, Some("ParagraphStyle/$ID/[No paragraph style]"));
-            default_chain
-        };
-        let vals: Vec<&Values> = std::iter::once(&r.values).chain(chain.iter()).chain(ctx.para_values).chain(para_chain.iter()).collect();
-        Ctx { para_values: ctx.para_values, para: ctx.para.clone(), style: self.char_style(&vals) }
+        let chain = self.flat_chain(true, r.character_style());
+        let style = self.char_style(&[&r.values, &*chain, &*ctx.para_flat]);
+        Ctx { para_values: ctx.para_values, para_flat: ctx.para_flat.clone(), para: ctx.para.clone(), style }
+    }
+
+    /// The style chain from `id` (character styles when `chars`) flattened ([`flatten`]), worked
+    /// out once for each style and kept: text whose ranges each apply a long chain of large styles
+    /// costs the chain once, not once per range.
+    fn flat_chain(&mut self, chars: bool, id: Option<&str>) -> Rc<Values> {
+        let Some(id) = id else { return Rc::default() };
+        let key = (chars, id.to_string());
+        if let Some(flat) = self.text.flat.get(&key) {
+            return flat.clone();
+        }
+        let styles = if chars { &self.text.char_styles } else { &self.text.para_styles };
+        let chain = self.chain(styles, Some(id));
+        let flat = Rc::new(flatten(&chain.iter().collect::<Vec<_>>()));
+        self.text.flat.insert(key, flat.clone());
+        flat
     }
 
     /// Writes `text` in `ctx`'s styles: `\n`, `\r` and U+2029 end a paragraph, U+2028 breaks a
@@ -646,6 +739,55 @@ impl Builder {
         self.lose(Loss::BrokenThreads, broken);
         threads
     }
+}
+
+/// The text frame preferences of a frame whose own `TextFramePreference` is `own` and whose
+/// object style chain gives `styles`: each value from `own` when it sets it, else from the chain,
+/// as reading the frame's and then the styles' preferences in one list does. Only the values
+/// [`Builder::frame_options`] reads are merged; the chain's are kept for the rest.
+fn frame_preferences(own: Option<&El>, styles: &im::TextFramePreferences) -> im::TextFramePreferences {
+    let mut p = styles.clone();
+    let Some(own) = own else { return p };
+    let o = im::TextFramePreferences::from_elements(&[own]);
+    let v = Values::of(own);
+    let has = |key: &str| v.prop(key).is_some();
+    if has("TextColumnCount") {
+        p.column_count = o.column_count;
+    }
+    if has("TextColumnGutter") {
+        p.column_gutter = o.column_gutter;
+    }
+    if has("InsetSpacing") {
+        p.inset = o.inset;
+    }
+    if has("VerticalJustification") {
+        p.vertical_justification = o.vertical_justification;
+    }
+    if has("FirstBaselineOffset") {
+        p.first_baseline = o.first_baseline;
+    }
+    if has("MinimumFirstBaselineOffset") {
+        p.minimum_first_baseline = o.minimum_first_baseline;
+    }
+    if has("UseFixedColumnWidth") {
+        p.fixed_width = o.fixed_width;
+    }
+    if has("UseFlexibleColumnWidth") {
+        p.flexible_width = o.flexible_width;
+    }
+    if has("VerticalBalanceColumns") {
+        p.balance_columns = o.balance_columns;
+    }
+    if has("IgnoreWrap") {
+        p.ignore_wrap = o.ignore_wrap;
+    }
+    if has("ColumnRuleOverride") {
+        p.column_rule_override = o.column_rule_override;
+    }
+    if has("AutoSizingType") {
+        p.auto_sizing_type = o.auto_sizing_type;
+    }
+    p
 }
 
 /// The alignment `j` (a `Justification`) gives, and whether it was toward or away from the spine

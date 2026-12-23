@@ -260,6 +260,8 @@ pub(crate) struct Builder {
     resolved: HashMap<String, Resolved>,
     /// Object styles by `Self`.
     object_styles: HashMap<String, El>,
+    /// What each applied object style's chain gives, by the applied style's `Self`.
+    style_values: HashMap<String, Arc<ObjectStyleValues>>,
     /// The document swatch name given to each named colour, by `Self`.
     swatch_names: HashMap<String, String>,
     /// The layers by `Self`, as indices into `layers`.
@@ -289,6 +291,7 @@ impl Builder {
             swatch_order,
             resolved: HashMap::new(),
             object_styles,
+            style_values: HashMap::new(),
             swatch_names: HashMap::new(),
             layer_index: HashMap::new(),
             layers: Vec::new(),
@@ -606,15 +609,12 @@ impl Builder {
     /// The fill and stroke of `it`, from the item and its object styles; what VectorCraft does
     /// not read (overprint, corner shapes, …) is counted.
     fn paint_items(&mut self, it: &PageItem) -> Vec<AppearanceItem> {
+        // The item's own values first, then what its object style chain gives (worked out once
+        // for each style an item applies, not again for every item).
+        let own = it.values.element(it.kind.name());
         let styles = self.style_chain(it);
-        let fill_els: Vec<El> = std::iter::once(it.values.element(it.kind.name()))
-            .chain(styles.iter().filter(|s| s.attr("EnableFill") != Some("false")).cloned())
-            .collect();
-        let stroke_els: Vec<El> = std::iter::once(it.values.element(it.kind.name()))
-            .chain(styles.iter().filter(|s| s.attr("EnableStroke") != Some("false")).cloned())
-            .collect();
-        let fill = im::FillValues::from_elements(&fill_els.iter().collect::<Vec<_>>());
-        let stroke = im::StrokeValues::from_elements(&stroke_els.iter().collect::<Vec<_>>());
+        let fill = or_fill(im::FillValues::from_elements(&[&own]), &styles.fill);
+        let stroke = or_stroke(im::StrokeValues::from_elements(&[&own]), &styles.stroke);
         let mut items = Vec::new();
         if let Some(paint) = fill.color.as_deref().and_then(|c| self.paint(c, fill.tint)) {
             items.push(AppearanceItem::Fill(FillLayer::new(paint)));
@@ -666,19 +666,34 @@ impl Builder {
         l
     }
 
-    /// The object style of `it` and the styles it is based on, nearest first.
-    fn style_chain(&self, it: &PageItem) -> Vec<El> {
-        let mut out = Vec::new();
-        let mut next = it.applied_object_style().map(str::to_string);
+    /// The fill, stroke and text frame values the object style of `it` and the styles it is based on give,
+    /// nearest first ([`ObjectStyleValues`]). Each applied style's chain is read once and kept, so
+    /// many items on a long chain of large styles cost the chain once, not once per item.
+    fn style_chain(&mut self, it: &PageItem) -> Arc<ObjectStyleValues> {
+        let Some(first) = it.applied_object_style() else { return Arc::default() };
+        if let Some(known) = self.style_values.get(first) {
+            return known.clone();
+        }
+        let mut chain: Vec<&El> = Vec::new();
+        let mut next = Some(first.to_string());
         while let Some(id) = next.take() {
-            if out.len() >= MAX_STYLE_CHAIN {
+            if chain.len() >= MAX_STYLE_CHAIN {
                 break;
             }
             let Some(style) = self.object_styles.get(&id) else { break };
-            out.push(style.clone());
+            chain.push(style);
             next = Values::of(style).value("BasedOn").filter(|b| *b != id);
         }
-        out
+        let fills: Vec<&El> = chain.iter().copied().filter(|s| s.attr("EnableFill") != Some("false")).collect();
+        let strokes: Vec<&El> = chain.iter().copied().filter(|s| s.attr("EnableStroke") != Some("false")).collect();
+        let frames: Vec<&El> = chain.iter().filter_map(|s| s.child(craft_idml::Local("TextFramePreference"))).collect();
+        let values = Arc::new(ObjectStyleValues {
+            fill: im::FillValues::from_elements(&fills),
+            stroke: im::StrokeValues::from_elements(&strokes),
+            frame: im::TextFramePreferences::from_elements(&frames),
+        });
+        self.style_values.insert(first.to_string(), values.clone());
+        values
     }
 
     /// The paint of the swatch `reference` (a `Self` such as `Color/u7` or `Swatch/None`) at
@@ -757,6 +772,8 @@ impl Builder {
         while let Some(e) = stack.pop() {
             seen += 1;
             if seen > MAX_SCAN * 10 {
+                // What the scan did not reach is not known to be free of tables.
+                self.lose(Loss::PastLimits, 1);
                 break;
             }
             if e.local() == "Table" {
@@ -774,6 +791,44 @@ impl Builder {
         }
         self.lose(Loss::Tables, tables);
         self.lose(Loss::AnchoredItems, anchored);
+    }
+}
+
+/// The fill, stroke and text frame values an object style chain gives, nearest style first.
+#[derive(Debug, Default)]
+struct ObjectStyleValues {
+    fill: im::FillValues,
+    stroke: im::StrokeValues,
+    frame: im::TextFramePreferences,
+}
+
+/// `own`, with each value it lacks taken from `styles`: the same as reading the item and then
+/// its styles in one list, as each value is the first one found.
+fn or_fill(own: im::FillValues, styles: &im::FillValues) -> im::FillValues {
+    im::FillValues {
+        color: own.color.or_else(|| styles.color.clone()),
+        tint: own.tint.or(styles.tint),
+        overprint: own.overprint.or(styles.overprint),
+    }
+}
+
+/// [`or_fill`] for strokes.
+fn or_stroke(own: im::StrokeValues, styles: &im::StrokeValues) -> im::StrokeValues {
+    im::StrokeValues {
+        weight: own.weight.or(styles.weight),
+        color: own.color.or_else(|| styles.color.clone()),
+        tint: own.tint.or(styles.tint),
+        kind: own.kind.or_else(|| styles.kind.clone()),
+        alignment: own.alignment.or_else(|| styles.alignment.clone()),
+        cap: own.cap.or_else(|| styles.cap.clone()),
+        join: own.join.or_else(|| styles.join.clone()),
+        miter_limit: own.miter_limit.or(styles.miter_limit),
+        start: own.start.or_else(|| styles.start.clone()),
+        end: own.end.or_else(|| styles.end.clone()),
+        gap_color: own.gap_color.or_else(|| styles.gap_color.clone()),
+        gap_tint: own.gap_tint.or(styles.gap_tint),
+        overprint: own.overprint.or(styles.overprint),
+        gap_overprint: own.gap_overprint.or(styles.gap_overprint),
     }
 }
 

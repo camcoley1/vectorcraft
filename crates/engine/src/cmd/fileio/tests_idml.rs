@@ -1286,3 +1286,107 @@ fn story_text_past_the_limit_is_left_out_and_named() {
     assert!(kept <= super::idml::MAX_CHARS && kept > 0, "{kept}");
     assert!(count(&w, "IDML content past the import limits").is_some(), "{w:#?}");
 }
+
+// ---------- review R6 ----------
+
+/// Many items applying the last of a long `BasedOn` chain of large object styles open with the
+/// paint the far end of the chain gives, and an item's own value still wins over the chain.
+/// Reading the chain is not paid again for every item (it was: copying and searching every style
+/// of the chain for each item made such a small package take hours to open).
+#[test]
+fn many_items_on_a_long_chain_of_large_object_styles_open_in_reasonable_work() {
+    const STYLES: usize = 32;
+    const ATTRS: usize = 1000;
+    const ITEMS: usize = 20_000;
+    let mut items: Vec<El> =
+        (0..ITEMS).map(|i| rect(&format!("r{i}"), [0.0, 0.0, 10.0, 10.0], &[("AppliedObjectStyle", "ObjectStyle/o31")])).collect();
+    items.push(rect("own", [0.0, 0.0, 10.0, 10.0], &[("AppliedObjectStyle", "ObjectStyle/o31"), ("StrokeWeight", "3")]));
+    let mut p = letter(items);
+    for i in 0..STYLES {
+        let mut s = El::new("ObjectStyle").with_attr("Self", format!("ObjectStyle/o{i}")).with_attr("Name", format!("o{i}"));
+        for k in 0..ATTRS {
+            s = s.with_attr(&format!("Unread{k}"), "1");
+        }
+        if i == 0 {
+            s = s.with_attr("FillColor", "Color/Black").with_attr("StrokeColor", "Color/Black").with_attr("StrokeWeight", "5");
+        }
+        let based = if i == 0 { vec![] } else { vec![craft_idml::prop("BasedOn", "object", &format!("ObjectStyle/o{}", i - 1))] };
+        p.object_styles.push(with_props(s, based));
+    }
+    let (doc, _) = import(&p.bytes());
+    let p = paths(&doc);
+    assert_eq!(p.len(), ITEMS + 1);
+    assert!(p.iter().all(|n| fill(n).is_some()), "every item takes the chain's fill");
+    assert_eq!(stroke(&p[0]).unwrap().width, 5.0, "the weight comes from the far end of the chain");
+    assert_eq!(stroke(&p[ITEMS]).unwrap().width, 3.0, "the item's own weight wins");
+}
+
+/// When the scan of the stories for tables stops at its limit, the warnings say content may have
+/// been left out rather than saying nothing about tables the scan did not reach.
+#[test]
+fn a_table_past_the_story_scan_limit_is_not_left_out_silently() {
+    let mut p = letter(vec![frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[], vec![])]);
+    // The scan takes the last children first: the table is the last element it would reach.
+    let mut children = vec![El::new("Table").with_attr("Self", "tb")];
+    children.extend((0..1_000_010).map(|_| El::new("Properties")));
+    let mut st = El::new("Story").with_attr("Self", "st1");
+    for c in children {
+        st.push(c);
+    }
+    p.stories.push(st);
+    let (_, w) = import(&p.bytes());
+    assert!(count(&w, "IDML tables were left out").is_some() || count(&w, "IDML content past the import limits").is_some(), "{w:#?}");
+}
+
+/// A small package whose character ranges each apply the last of a long `BasedOn` chain of large
+/// character styles opens with all its text: resolving the chain does not cost each range the
+/// whole chain again (it did: copying and searching every style of the chain for every range
+/// made such a package take hours).
+#[test]
+fn many_ranges_on_a_long_chain_of_large_styles_open_in_reasonable_work() {
+    const STYLES: usize = 32;
+    const ATTRS: usize = 1000;
+    const RANGES: usize = 20_000;
+    let mut p = letter(vec![frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[], vec![])]);
+    for i in 0..STYLES {
+        let mut s = El::new("CharacterStyle").with_attr("Self", format!("CharacterStyle/c{i}")).with_attr("Name", format!("c{i}"));
+        for k in 0..ATTRS {
+            s = s.with_attr(&format!("Unread{k}"), "1");
+        }
+        if i == 0 {
+            s = s.with_attr("PointSize", "20");
+        }
+        let based =
+            if i == 0 { vec![] } else { vec![El::new("BasedOn").with_attr("type", "object").with_text(format!("CharacterStyle/c{}", i - 1))] };
+        p.char_styles.push(with_props(s, based));
+    }
+    let last = format!("CharacterStyle/c{}", STYLES - 1);
+    let ranges: Vec<El> = (0..RANGES).map(|_| chars(&[("AppliedCharacterStyle", last.as_str())], &[], vec![content("a")])).collect();
+    p.stories.push(story("st1", vec![para(&[], ranges)]));
+    let (doc, _) = import(&p.bytes());
+    let obj = text_of(&texts(&doc)[0]).clone();
+    assert_eq!(obj.plain_text().chars().count(), RANGES, "every range's text is kept");
+    assert_eq!(obj.runs[0].style.size, 20.0, "the size comes from the far end of the chain");
+}
+
+/// A text frame takes the frame options its object style chain gives, and its own
+/// `TextFramePreference` wins for each option it sets.
+#[test]
+fn frame_options_come_from_the_frame_then_its_object_styles() {
+    let style_pref = El::new("TextFramePreference").with_attr("TextColumnCount", "4").with_attr("TextColumnGutter", "20");
+    let own = El::new("TextFramePreference").with_attr("TextColumnCount", "2");
+    let style = El::new("ObjectStyle").with_attr("Self", "ObjectStyle/Cols").with_attr("Name", "Cols").with_child(style_pref);
+    let mut p = letter(vec![
+        frame("t1", "st1", [-346.0, -256.0, -246.0, -56.0], &[("AppliedObjectStyle", "ObjectStyle/Cols")], vec![]),
+        frame("t2", "st2", [-200.0, -256.0, -100.0, -56.0], &[("AppliedObjectStyle", "ObjectStyle/Cols")], vec![own]),
+    ]);
+    p.object_styles.push(style);
+    p.stories.push(story("st1", vec![para(&[], vec![content("a")])]));
+    p.stories.push(story("st2", vec![para(&[], vec![content("b")])]));
+    let (doc, _) = import(&p.bytes());
+    let t = texts(&doc);
+    let a = &text_of(&t[0]).area;
+    assert_eq!((a.columns, a.gutter), (4, 20.0), "the style's options");
+    let b = &text_of(&t[1]).area;
+    assert_eq!((b.columns, b.gutter), (2, 20.0), "the frame's own column count, the style's gutter");
+}
