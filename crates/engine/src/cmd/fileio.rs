@@ -252,7 +252,8 @@ mod tests_cdr;
 mod tests_cmx;
 #[cfg(test)]
 mod tests_freehand;
-#[cfg(all(test, any(not(target_arch = "wasm32"), feature = "idml")))]
+#[cfg(test)]
+#[cfg(any(not(target_arch = "wasm32"), feature = "idml"))]
 mod tests_idml;
 #[cfg(test)]
 mod tests_pdf;
