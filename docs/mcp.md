@@ -18237,8 +18237,8 @@ its group's; one scaled, skewed or with 9-slice guides is placed as the canvas p
 embedded as PNG or JPEG, when they have at most 4096 × 4096 pixels and 16 MB each and 64 MB together. Live effects
 and symbols are baked as for the other vector exports. Everything else is left out or approximated and counted by kind,
 one warning per kind as `<what>: <count>`: type not converted to outlines, gradient meshes, patterns, effects,
-opacity masks, knockout groups, translucent groups (Lottie puts their opacity on each
-object in them), images over the limits or unavailable, conic, diamond, freeform and contour gradients, repeating and
+opacity masks, knockout groups, translucent groups, layers and objects that paint more than once (Lottie puts their
+opacity on each fill and stroke in them), images over the limits or unavailable, conic, diamond, freeform and contour gradients, repeating and
 elliptical gradients, strokes aligned inside or outside, arrowheads, variable-width strokes, gradients along strokes,
 dashes aligned to corners, CMYK and Lab colours, clipping objects without a region, template layers, nesting past 48 groups or 16
 symbols, and objects past 2,000,000 shapes or 100,000 layers. `document.exportLottie` also returns them as `losses:

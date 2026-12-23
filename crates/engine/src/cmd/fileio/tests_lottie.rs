@@ -843,3 +843,48 @@ fn the_file_draws_as_the_document_does() {
     let (mean, share) = (sum as f64 / total, off as f64 / total);
     assert!(mean < 1.0 && share < 0.01, "mean difference {mean:.3} of 255, {:.2}% of pixels off by more than 16", share * 100.0);
 }
+
+/// Lottie puts a group's opacity on each fill and stroke in it, where the canvas draws a
+/// translucent object or group as a whole whenever its art paints more than once. So a translucent
+/// path with a fill and a stroke, and a translucent group whose one member is a group of two
+/// objects, are reported; a translucent path with one fill, and a translucent group of it, are
+/// exact and are not.
+#[test]
+fn translucent_art_that_paints_more_than_once_is_reported() {
+    let export_one = |make: &dyn Fn(&mut Document) -> Node| {
+        let d = doc_at(0.0, 0.0, |d| vec![make(d)]);
+        export(&mut session(d), json!({})).0
+    };
+    let stroked = |d: &mut Document| {
+        let mut n = path(d, rect(10.0, 10.0, 40.0, 40.0), Paint::solid(RED), Some((Paint::solid(BLUE), 8.0)));
+        n.opacity = 0.5;
+        n
+    };
+    let nested = |d: &mut Document| {
+        let a = path(d, rect(10.0, 10.0, 40.0, 40.0), Paint::solid(RED), None);
+        let b = path(d, rect(30.0, 30.0, 40.0, 40.0), Paint::solid(BLUE), None);
+        let inner = group(d, vec![a, b]);
+        let mut outer = group(d, vec![inner]);
+        outer.opacity = 0.5;
+        outer
+    };
+    let filled = |d: &mut Document| {
+        let mut n = path(d, rect(10.0, 10.0, 40.0, 40.0), Paint::solid(RED), None);
+        n.opacity = 0.5;
+        n
+    };
+    let group_of_one = |d: &mut Document| {
+        let a = path(d, rect(10.0, 10.0, 40.0, 40.0), Paint::solid(RED), None);
+        let mut g = group(d, vec![a]);
+        g.opacity = 0.5;
+        g
+    };
+    for (what, make) in [("a stroked path", &stroked as &dyn Fn(&mut Document) -> Node), ("a group of a group", &nested)] {
+        let r = export_one(make);
+        assert!(count(&r, Loss::GroupOpacity) > 0, "{what}: {r}");
+    }
+    for (what, make) in [("a filled path", &filled as &dyn Fn(&mut Document) -> Node), ("a group of one filled path", &group_of_one)] {
+        let r = export_one(make);
+        assert_eq!(count(&r, Loss::GroupOpacity), 0, "{what}: {r}");
+    }
+}

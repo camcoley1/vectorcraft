@@ -181,7 +181,7 @@ impl Loss {
             Loss::Knockout => "Knockout groups written without knocking out",
             Loss::GroupPaint => "Fills and strokes of groups and layers left out",
             Loss::GroupOpacity => {
-                "Translucent groups and layers written with their opacity on each object in them, so overlapping objects show through each other"
+                "Translucent groups, layers and objects with more than one fill or stroke written with their opacity on each fill and stroke, so overlapping parts show through each other"
             }
             Loss::ImageTooLarge => "Images left out for their size (more than 4096 × 4096 pixels or 16 MB, or past 64 MB of images in all)",
             Loss::ImageUnavailable => "Images whose pixels aren't available (linked files not found) left out",
@@ -282,6 +282,26 @@ pub fn build(doc: &Document, region: Rect, name: &str) -> (Animation, BTreeMap<L
         ..Default::default()
     };
     (animation, b.losses, rounded)
+}
+
+/// Counts in `n`, up to 2, how many times `shapes` paint: each visible fill and stroke once,
+/// whatever paths it fills. Lottie applies a group's opacity to each fill and stroke in it, where
+/// the canvas applies an object's or a group's opacity to its art as a whole whenever the art
+/// paints more than once.
+fn count_paints<'s>(shapes: impl IntoIterator<Item = &'s Shape>, n: &mut usize) {
+    for s in shapes {
+        if *n > 1 {
+            return;
+        }
+        if s.hidden == Some(true) {
+            continue;
+        }
+        match &s.kind {
+            ShapeKind::Fill(_) | ShapeKind::Stroke(_) | ShapeKind::GradientFill(_) | ShapeKind::GradientStroke(_) => *n += 1,
+            ShapeKind::Group(g) => count_paints(g.items.iter().flatten(), n),
+            _ => {}
+        }
+    }
 }
 
 /// Gives the layers of one composition their `ind`, 1 for the topmost.
@@ -621,7 +641,7 @@ impl<'a> Builder<'a> {
     /// opacity and blend mode: a group moved by `xf` when it is all shapes, else a
     /// precomposition layer (with `masks`).
     fn wrap(&mut self, n: &Node, outs: Vec<Out>, inner: Affine, xf: Affine, masks: Option<Vec<Mask>>) -> Out {
-        if n.opacity < 1.0 && outs.len() > 1 {
+        if n.opacity < 1.0 && self.outs_paint_more_than_once(&outs) {
             self.lose(Loss::GroupOpacity);
         }
         let layered = masks.is_some() || n.blend != BlendMode::Normal || outs.iter().any(|o| matches!(o, Out::Layer(_)));
@@ -643,6 +663,37 @@ impl<'a> Builder<'a> {
             l.masks = Some(masks);
         }
         Out::Layer(Box::new(l))
+    }
+
+    /// Whether `outs` paint more than once ([`count_paints`]); a layer counts for what it shows:
+    /// a precomposition for its layers, an image or a solid once.
+    fn outs_paint_more_than_once(&self, outs: &[Out]) -> bool {
+        let mut n = 0;
+        let mut stack: Vec<&Layer> = Vec::new();
+        for o in outs {
+            match o {
+                Out::Shape(s) => count_paints([&**s], &mut n),
+                Out::Layer(l) => stack.push(l),
+            }
+        }
+        while let Some(l) = stack.pop() {
+            if n > 1 {
+                break;
+            }
+            if l.hidden == Some(true) {
+                continue;
+            }
+            match &l.content {
+                LayerContent::Shape(items) => count_paints(items, &mut n),
+                LayerContent::Precomp(p) => {
+                    let asset = p.ref_id.as_ref().and_then(|id| self.assets.iter().find(|a| a.id.as_ref() == Some(id)));
+                    stack.extend(asset.and_then(|a| a.layers.as_ref()).into_iter().flatten());
+                }
+                LayerContent::Null => {}
+                _ => n += 1,
+            }
+        }
+        n > 1
     }
 
     /// Outputs in paint order as the layers of a composition, the topmost first: each run of
@@ -774,6 +825,11 @@ impl<'a> Builder<'a> {
             if let Some(style) = self.style(item, rule, bounds) {
                 items.push(style);
             }
+        }
+        let mut paints = 0;
+        count_paints(&items, &mut paints);
+        if n.opacity < 1.0 && paints > 1 {
+            self.lose(Loss::GroupOpacity);
         }
         let g = self.group(n, items, Affine::IDENTITY, f64::from(n.opacity));
         match blend_mode(n.blend) {
