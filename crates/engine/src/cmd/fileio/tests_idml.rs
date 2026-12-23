@@ -833,3 +833,54 @@ fn a_package_designcraft_wrote_opens_with_its_pages_layers_and_shapes() {
     }
     assert!(stroke(&named("Ocean box")).is_none(), "a None stroke draws nothing whatever its weight");
 }
+
+// ---------- review R6 ----------
+
+/// Many items applying the last of a long `BasedOn` chain of large object styles open with the
+/// paint the far end of the chain gives, and an item's own value still wins over the chain.
+/// Reading the chain is not paid again for every item (it was: copying and searching every style
+/// of the chain for each item made such a small package take hours to open).
+#[test]
+fn many_items_on_a_long_chain_of_large_object_styles_open_in_reasonable_work() {
+    const STYLES: usize = 32;
+    const ATTRS: usize = 1000;
+    const ITEMS: usize = 20_000;
+    let mut items: Vec<El> =
+        (0..ITEMS).map(|i| rect(&format!("r{i}"), [0.0, 0.0, 10.0, 10.0], &[("AppliedObjectStyle", "ObjectStyle/o31")])).collect();
+    items.push(rect("own", [0.0, 0.0, 10.0, 10.0], &[("AppliedObjectStyle", "ObjectStyle/o31"), ("StrokeWeight", "3")]));
+    let mut p = letter(items);
+    for i in 0..STYLES {
+        let mut s = El::new("ObjectStyle").with_attr("Self", format!("ObjectStyle/o{i}")).with_attr("Name", format!("o{i}"));
+        for k in 0..ATTRS {
+            s = s.with_attr(&format!("Unread{k}"), "1");
+        }
+        if i == 0 {
+            s = s.with_attr("FillColor", "Color/Black").with_attr("StrokeColor", "Color/Black").with_attr("StrokeWeight", "5");
+        }
+        let based = if i == 0 { vec![] } else { vec![craft_idml::prop("BasedOn", "object", format!("ObjectStyle/o{}", i - 1))] };
+        p.object_styles.push(with_props(s, based));
+    }
+    let (doc, _) = import(&p.bytes());
+    let p = paths(&doc);
+    assert_eq!(p.len(), ITEMS + 1);
+    assert!(p.iter().all(|n| fill(n).is_some()), "every item takes the chain's fill");
+    assert_eq!(stroke(&p[0]).unwrap().width, 5.0, "the weight comes from the far end of the chain");
+    assert_eq!(stroke(&p[ITEMS]).unwrap().width, 3.0, "the item's own weight wins");
+}
+
+/// When the scan of the stories for tables stops at its limit, the warnings say content may have
+/// been left out rather than saying nothing about tables the scan did not reach.
+#[test]
+fn a_table_past_the_story_scan_limit_is_not_left_out_silently() {
+    let mut p = letter(vec![]);
+    // The scan takes the last children first: the table is the last element it would reach.
+    let mut children = vec![El::new("Table").with_attr("Self", "tb")];
+    children.extend((0..1_000_010).map(|_| El::new("Br")));
+    let mut st = El::new("Story").with_attr("Self", "st1");
+    for c in children {
+        st.push(c);
+    }
+    p.stories.push(st);
+    let (_, w) = import(&p.bytes());
+    assert!(count(&w, "IDML tables were left out").is_some() || count(&w, "IDML content past the import limits").is_some(), "{w:#?}");
+}
