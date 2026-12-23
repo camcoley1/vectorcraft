@@ -66,37 +66,8 @@ impl LivePreview {
     /// a dialog preview ([`vectorcraft_engine::Interaction::over_dialog_preview`]), the dialog waits until typing ends.
     /// A refusal's text is written for the user, without the command's id.
     pub(crate) fn run(&mut self, app: &mut VectorcraftApp, on: bool, label: &str, cmd: &str, params: &Value) -> Option<Result<Value, String>> {
-        self.forget_if_gone(app);
-        if !on {
-            if self.previewed.take().is_some() {
-                let _ = app.session.cancel_interaction();
-            }
-            self.owner = None;
+        if !self.due(app, on, cmd, params) {
             return None;
-        }
-        if app.session.dialog_preview_suspended() {
-            return None;
-        }
-        // A command from outside the dialog took a shown preview off its interaction: it runs again.
-        let taken_off = app.session.active().and_then(|state| state.interaction.as_ref()).is_some_and(|it| {
-            (self.shown && it.preview.is_none())
-                || self.baseline_revision != it.revision
-                || self.owner.as_ref().is_some_and(|owner| owner.selection.as_ptr() != Arc::as_ptr(&it.selection))
-        });
-        let same = self.previewed.as_ref().is_some_and(|(c, p)| c == cmd && p == params);
-        if same && !taken_off {
-            return None;
-        }
-        // Another dialog's, a panel's or a tool's edit in progress gets no preview of this one. Typing
-        // in progress when the dialog opened is kept first.
-        if self.owner.is_none() && app.session.in_interaction() {
-            if let Err(e) = app.keep_typing() {
-                app.status(e);
-                return None;
-            }
-            if app.session.in_interaction() {
-                return None;
-            }
         }
         // A failure to begin (typing that can't be kept) shows, and nothing previews on the interaction still in
         // progress.
@@ -130,6 +101,54 @@ impl LivePreview {
             })
         });
         Some(answer)
+    }
+
+    /// Whether [`LivePreview::run`] with the same arguments would run the command now, after the steps it takes before
+    /// that: turning `on` off ends this preview's interaction, and typing in progress is kept as its own step.
+    pub(crate) fn due(&mut self, app: &mut VectorcraftApp, on: bool, cmd: &str, params: &Value) -> bool {
+        self.forget_if_gone(app);
+        if !on {
+            if self.previewed.take().is_some() {
+                let _ = app.session.cancel_interaction();
+            }
+            self.owner = None;
+            return false;
+        }
+        if app.session.dialog_preview_suspended() {
+            return false;
+        }
+        // A command from outside the dialog took a shown preview off its interaction: it runs again.
+        let taken_off = app.session.active().and_then(|state| state.interaction.as_ref()).is_some_and(|it| {
+            (self.shown && it.preview.is_none())
+                || self.baseline_revision != it.revision
+                || self.owner.as_ref().is_some_and(|owner| owner.selection.as_ptr() != Arc::as_ptr(&it.selection))
+        });
+        if self.ran_last(cmd, params) && !taken_off {
+            return false;
+        }
+        // Another dialog's, a panel's or a tool's edit in progress gets no preview of this one. Typing
+        // in progress when the dialog opened is kept first.
+        if self.owner.is_none() && app.session.in_interaction() {
+            if let Err(e) = app.keep_typing() {
+                app.status(e);
+                return false;
+            }
+            if app.session.in_interaction() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Did this preview last run `cmd` with `params`?
+    fn ran_last(&self, cmd: &str, params: &Value) -> bool {
+        self.previewed.as_ref().is_some_and(|(c, p)| c == cmd && p == params)
+    }
+
+    /// After [`LivePreview::due`] found nothing to run: whether that is because `cmd` refused `params` the last time it
+    /// ran, on the same art.
+    pub(crate) fn refused(&self, app: &VectorcraftApp, cmd: &str, params: &Value) -> bool {
+        !self.shown && self.ran_last(cmd, params) && !app.session.dialog_preview_suspended()
     }
 
     /// OK: keeps the previewed `cmd` as one undo step, or, when its preview is not running, keeps typing in progress
@@ -571,6 +590,14 @@ mod tests {
         app.session.prefs.background_save = true;
         app.run("file.new", json!({"width": 400, "height": 400, "created": null})).unwrap();
         app.run("shape.rectangle", json!({"x": 100, "y": 100, "width": 100, "height": 100})).unwrap();
+        let add_bookmark =
+            |session: &mut Session, name: &str| session.execute("history.addBookmark", &json!({"name": name})).unwrap()["id"].as_u64().unwrap();
+        let mut bookmarks = vec![add_bookmark(&mut app.session, "Drawn")];
+        // The History panel's rows for the bookmarks, read without running a command during the preview.
+        let bookmarked = |session: &Session, bookmarks: &[u64]| {
+            let st = session.doc().unwrap();
+            bookmarks.iter().all(|&id| st.history.bookmark(id).is_some_and(|b| st.history.bookmark_row(st.history_document(), b).is_some()))
+        };
         let mut preview = LivePreview::default();
         let fill = json!({"color": "#00a000"});
         assert!(matches!(preview.run(&mut app, true, "Fill Color", "paint.setFill", &fill), Some(Ok(_))));
@@ -581,6 +608,8 @@ mod tests {
         writing.recv().unwrap();
         if edit_during_write {
             app.run("object.move", json!({"dx": 25})).unwrap();
+            // The restarted preview's baseline is this newer state, which the save then stamps.
+            bookmarks.push(add_bookmark(&mut app.session, "Moved"));
         }
         let target = app.session.doc().unwrap().selection.objects[0];
         let confirmed = app.session.doc().unwrap().doc.node(target).cloned();
@@ -597,7 +626,9 @@ mod tests {
         assert_eq!(dates(&saved), (Some(date), Some(date)));
         assert_eq!(dates(&app.session), dates(&saved));
         assert!(app.session.doc().unwrap().is_dirty(), "the live fill is still a preview");
+        assert!(bookmarked(&app.session, &bookmarks), "the bookmarks stay on the stamped states during the preview");
         preview.cancel(&mut app);
+        assert!(bookmarked(&app.session, &bookmarks));
         assert_eq!(dates(&app.session), dates(&saved));
         let st = app.session.doc().unwrap();
         assert_eq!(st.doc.node(target).cloned(), confirmed);

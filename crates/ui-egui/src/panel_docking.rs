@@ -25,8 +25,8 @@ use craft::color_ui::ui::ColorPanel;
 use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Bind, BodyCx, PlainData, Props as _, Show as _, SizeLimits, Tracked};
 use craft::ui::docking::{
-    ColumnCards, DockCommands, DockConfig, DockEvent, DockGrid, DockPanels, DockScene, DockSizes, DockTo, DragUnit, FloatSpace, GroupAt, GroupDrag,
-    HidePanels, PanelDrag, PanelKey, PanelSpec, PanelSpecs, actions as command_actions, move_actions, request_actions,
+    ColumnCards, DockCommands, DockConfig, DockEvent, DockGrid, DockHeights, DockPanels, DockScene, DockSizes, DockTo, DragUnit, FloatSpace, GroupAt,
+    GroupDrag, HidePanels, PanelDrag, PanelKey, PanelSpec, PanelSpecs, actions as command_actions, move_actions, request_actions,
 };
 use craft::ui::menu::PanelRow;
 use craft::ui::patterns::dock::DockArea;
@@ -57,6 +57,10 @@ pub(crate) const LIST_PANELS: &[&str] = &["swatches", "appearance", "artboards",
 /// The least body height of a [`LIST_PANELS`] panel, docked or floating: room for its footer and a few rows. This is
 /// VectorCraft's own value. A dock column whose groups need more height than it has scrolls them.
 pub(crate) const LIST_PANEL_MIN_HEIGHT: f32 = 160.0;
+/// Glyphs needs space for its font controls, recent glyphs, footer and the scrolling grid.
+const GLYPHS_MIN_HEIGHT: f32 = 260.0;
+/// The initial Glyphs group and icon flyout height, before the user resizes it.
+const GLYPHS_DEFAULT_HEIGHT: f32 = 360.0;
 
 // PLAN: the sheet deletes HEADLESS_AREA, but a command run before the dock first drew (headless, or before the first frame) still needs an area to float into.
 /// The area a command floats into before the dock area ever drew.
@@ -677,6 +681,31 @@ fn first_dock_panel(layout: &Layout<String>, except: &str) -> Option<String> {
     in_columns(false).or_else(|| in_columns(true))
 }
 
+/// The actions that show `panel`, which is not in the layout, docked: back where it was when it is hidden, else as a
+/// tab beside [`first_dock_panel`]. A tool rail shares no column, so one with no place to go back to gets
+/// [`rail_column`], one step wide.
+fn dock_actions(ws: &Workspace<String>, panel: &str) -> Vec<Action<String>> {
+    let id = panel.to_owned();
+    if !is_rail(panel) {
+        return vec![Action::open(id, first_dock_panel(ws.layout(), panel))];
+    }
+    // The canvas takes no tabs, so this opens the rail only where it was.
+    let back = Action::open(id.clone(), Some(CANVAS.to_owned()));
+    if ws.clone().apply_all([back.clone()], false, |p: &String| permissions(p)).is_ok() {
+        return vec![back];
+    }
+    vec![Action::open(id.clone(), None), Action::move_panel(id.clone(), rail_column(ws.layout())), Action::set_column_steps(id, 1)]
+}
+
+/// Where a tool rail with no place in the dock goes: a new innermost column at the start edge, where the Tools panel
+/// docks.
+fn rail_column(layout: &Layout<String>) -> Target<String> {
+    match edge_columns(layout, DockEdge::Start).last().and_then(|column| column.panels().next()) {
+        Some(beside) => Target::at(beside.clone(), DockPlacement::column(true)),
+        None => Target::new_dock(DockEdge::Start),
+    }
+}
+
 /// The docking commands VectorCraft handles here: `window.panel` (the Window menu), its own
 /// `window.panel.collapse`, `window.panel.cycleOptions`, `window.panels.peek` and
 /// `window.collapseDock`, and the shared panel commands. Workspaces stay [`crate::workspaces`]'.
@@ -774,6 +803,11 @@ fn place_panel(app: &mut VectorcraftApp, panel: &str) -> Result<Value, String> {
     let id = panel.to_owned();
     let layout = layout_of(&app.ui);
     if layout.opens_in_flyout(&id) {
+        if !was_visible && flyout_tab(layout, panel).as_deref() != Some(panel) {
+            // The flyout binding shows the requested panel, but does not update the workspace's active tab.
+            let ctx = app.ui_ctx.clone();
+            apply(app, ctx.as_ref(), vec![Action::activate(id.clone())])?;
+        }
         app.ui.open_panel = if was_visible { None } else { Some(id) };
         return Ok(json!({"open": app.ui.open_panel}));
     }
@@ -858,14 +892,8 @@ fn restore_hidden_group(app: &mut VectorcraftApp, panel: &str) -> Result<Value, 
     let members =
         app.ui.docking_hidden_groups.iter().find(|group| group.iter().any(|id| id == panel)).cloned().unwrap_or_else(|| vec![panel.to_owned()]);
     let ws = &app.ui.dock_workspace;
-    let mut actions: Vec<Action<String>> = members
-        .into_iter()
-        .filter(|member| ws.hidden().iter().any(|(id, _)| id == member))
-        .map(|member| {
-            let fallback = first_dock_panel(ws.layout(), &member);
-            Action::open(member, fallback)
-        })
-        .collect();
+    let mut actions: Vec<Action<String>> =
+        members.into_iter().filter(|member| ws.hidden().iter().any(|(id, _)| id == member)).flat_map(|member| dock_actions(ws, &member)).collect();
     actions.push(Action::activate(panel.to_owned()));
     let os_windows = float_host(app);
     let remembered = remembered_float_rect(&app.ui, panel, float_area(app), os_windows);
@@ -1316,8 +1344,15 @@ fn shared_command_with(app: &mut VectorcraftApp, id: &str, params: &Value, extra
             }
             // Showing it was the whole command.
             (None, None) if !shown => Vec::new(),
-            (None, None) if p.group => move_actions(&scene, &unit, DockTo::Docked).map_err(dock_error)?,
-            (None, None) => command_actions(&scene, DockCommands::DockPanel, &panel).map_err(dock_error)?,
+            (None, None) => {
+                let docked =
+                    if p.group { move_actions(&scene, &unit, DockTo::Docked) } else { command_actions(&scene, DockCommands::DockPanel, &panel) };
+                match docked {
+                    // A floating rail that was never docked: no group takes it as a tab.
+                    Err(_) if is_rail(&panel) => vec![Action::move_panel(panel.clone(), rail_column(layout))],
+                    docked => docked.map_err(dock_error)?,
+                }
+            }
         },
         _ => return Err(format!("unknown docking command `{id}`")),
     };
@@ -1337,7 +1372,9 @@ fn show_actions(ws: &Workspace<String>, space: &FloatSpace<String>, panel: &str,
     let id = panel.to_owned();
     let layout = ws.layout();
     if ws.hidden().iter().any(|(p, _)| p == panel) {
-        return vec![Action::open(id.clone(), first_dock_panel(layout, panel)), Action::activate(id)];
+        let mut actions = dock_actions(ws, panel);
+        actions.push(Action::activate(id));
+        return actions;
     }
     let mate = ICON_PANEL_GROUPS
         .iter()
@@ -1345,7 +1382,7 @@ fn show_actions(ws: &Workspace<String>, space: &FloatSpace<String>, panel: &str,
         .and_then(|row| row.iter().find(|p| **p != panel && layout.contains(&(**p).to_owned())));
     match (mate, docks) {
         (Some(mate), _) => vec![Action::open_at(id, (*mate).to_owned(), DockPlacement::tab(None))],
-        (None, true) => vec![Action::open(id, first_dock_panel(layout, panel))],
+        (None, true) => dock_actions(ws, panel),
         (None, false) => {
             let rect = remembered.unwrap_or_else(|| {
                 let size = space.size_of(&DragUnit::Panel(id.clone()), None);
@@ -1659,14 +1696,10 @@ impl Specs {
         if panel == CANVAS {
             return tl!("Canvas").to_string();
         }
-        let mut owner = rail_owner_among(self.toolbars.iter().map(|(id, _)| *id), panel);
-        // A strip is named for the toolbar it was torn off.
-        while let Some(Owner::Strip(parent, _)) = owner {
-            owner = Some(*parent);
-        }
-        match owner {
-            Some(Owner::Toolbar(id)) => self.toolbars.iter().find(|(bar, _)| *bar == id).map_or_else(|| panel.to_owned(), |(_, name)| name.clone()),
-            Some(_) => tl!("Tools").to_string(),
+        match rail_owner_among(self.toolbars.iter().map(|(id, _)| *id), panel) {
+            Some(owner) => {
+                owner.name(&|id| self.toolbars.iter().find(|(bar, _)| *bar == id).map(|(_, name)| name.clone())).unwrap_or_else(|| panel.to_owned())
+            }
             None => self
                 .libraries
                 .iter()
@@ -1686,11 +1719,22 @@ impl PanelSpecs<String> for Specs {
         }
         // A toolbar's column is as wide as its grid's steps; other panels use their minimum width, and a
         // list panel at least LIST_PANEL_MIN_HEIGHT tall.
-        let height = if LIST_PANELS.contains(&panel.as_str()) { LIST_PANEL_MIN_HEIGHT } else { 0.0 };
+        let height = if panel == "glyphs" {
+            GLYPHS_MIN_HEIGHT
+        } else if LIST_PANELS.contains(&panel.as_str()) {
+            LIST_PANEL_MIN_HEIGHT
+        } else {
+            0.0
+        };
         let width = if panel == "appearance" { APPEARANCE_MIN_WIDTH } else { PANEL_MIN_WIDTH };
         let spec = match self.grids.iter().find(|(rail, _)| rail == panel) {
             Some((_, grid)) => spec.grid(*grid),
             None => spec.limits(SizeLimits::at_least(egui::vec2(width, height))),
+        };
+        let spec = if panel == "glyphs" {
+            spec.heights(DockHeights::new(GLYPHS_DEFAULT_HEIGHT).compact(GLYPHS_MIN_HEIGHT).fill(GLYPHS_DEFAULT_HEIGHT))
+        } else {
+            spec
         };
         let spec = if panel == "color" { spec.flyout_growth(self.color_growth) } else { spec };
         let spec = match self.float_sizes.iter().find(|(floated, _)| floated == panel) {
@@ -1765,9 +1809,13 @@ impl Panels<'_> {
             None => None,
         };
         // While a flyout is open or the user is at the dock, the expanded columns run in every pass and stay keyed, so
-        // what they hold keeps its place and size.
-        if (rail.is_some() || crate::dock::is_memoized(panel)) && (flyout_open || dock_engaged(app, &self.ctx)) {
-            return Some(crate::dock::every_pass(&self.ctx));
+        // what they hold keeps its place and size. A tool rail replays while a popup opened away from it is open.
+        if rail.is_some() || crate::dock::is_memoized(panel) {
+            let engaged = dock_engaged(app, &self.ctx);
+            let popup_elsewhere = rail.is_some() && engaged.any() && popup_away_from_rail(app, &self.ctx, panel, engaged);
+            if flyout_open || (engaged.any() && !popup_elsewhere) {
+                return Some(crate::dock::every_pass(&self.ctx));
+            }
         }
         if rail.is_some() {
             return rail;
@@ -1777,42 +1825,32 @@ impl Panels<'_> {
     }
 }
 
-/// Whether the user is at the dock in this pass or was in the last one: a press that began outside the canvas is held
-/// or ends in this pass, a widget outside the canvas has the keyboard focus, or a popup or a modal layer is open. The
-/// columns then run in every pass, as a version holds through what their own replay does not follow (a scrub that ends
-/// a pass after its release, a list a column opened, the focus coming back to a control). A pointer over the dock with
-/// no press does not count: a move there reaches the column, which runs. The focus of the Type tool's editor does not
-/// count either, also while the caret is outside the canvas view. Without a canvas laid out, the dock counts as engaged.
-fn dock_engaged(app: &VectorcraftApp, ctx: &egui::Context) -> bool {
+/// Whether the user is at the dock in this pass or was in the last one ([`Engaged::any`]): a press that began outside the
+/// canvas is held or ends in this pass, a widget outside the canvas has the keyboard focus, or a popup or a modal layer
+/// is open. The columns then run in every pass, as a version holds through what their own replay does not follow (a scrub
+/// that ends a pass after its release, a list a column opened, the focus coming back to a control); a tool rail replays
+/// while that is a popup opened away from it ([`popup_away_from_rail`]). A pointer over the dock with no press does not
+/// count: a move there reaches the column, which runs. The focus of the Type tool's editor does not count either, also
+/// while the caret is outside the canvas view. Without a canvas laid out, the dock counts as engaged.
+fn dock_engaged(app: &VectorcraftApp, ctx: &egui::Context) -> Engaged {
     use craft::ui::runtime::overlay::{self, OpenFilter, Rank};
-    /// What one pass found, kept for the passes after it.
-    #[derive(Clone, Copy, Default)]
-    struct Engaged {
-        pass: u64,
-        /// The dock is engaged in this pass.
-        now: bool,
-        /// The dock was engaged in the pass before.
-        before: bool,
-        /// The last press began outside the canvas.
-        press_outside: bool,
-    }
     let pass = ctx.cumulative_pass_nr();
     let id = egui::Id::unique(("vectorcraft-dock-engaged", ctx.viewport_id()));
     let kept = ctx.data(|data| data.get_temp::<Engaged>(id));
     if let Some(kept) = kept
         && kept.pass == pass
     {
-        return kept.now || kept.before;
+        return kept;
     }
     let canvas = app.canvas_view().map(|view| view.rect);
     let outside = |pos: egui::Pos2| canvas.is_none_or(|canvas| !canvas.contains(pos));
-    let (press_outside, pressing) = ctx.input(|input| {
+    let (press, press_outside, pressing) = ctx.input(|input| {
         let pointer = &input.pointer;
-        let press_outside = match pointer.press_origin().filter(|_| pointer.any_pressed()) {
-            Some(origin) => outside(origin),
-            None => kept.is_some_and(|kept| kept.press_outside),
+        let (press, press_outside) = match pointer.press_origin().filter(|_| pointer.any_pressed()) {
+            Some(origin) => (Some(origin), outside(origin)),
+            None => kept.map_or((None, false), |kept| (kept.press, kept.press_outside)),
         };
-        (press_outside, pointer.any_down() || pointer.any_pressed() || pointer.any_released())
+        (press, press_outside, pointer.any_down() || pointer.any_pressed() || pointer.any_released())
     });
     // The Type tool's editor is at the caret, which can be outside the canvas view. A focused widget the last pass did
     // not show has no rect to place it by, and counts.
@@ -1822,9 +1860,50 @@ fn dock_engaged(app: &VectorcraftApp, ctx: &egui::Context) -> bool {
     let popup = overlay::top(ctx).and_then(|layer| overlay::entry(ctx, layer)).is_some_and(|entry| entry.rank == Rank::Popup)
         || overlay::any_open(ctx, OpenFilter::AnyModal);
     let now = canvas.is_none() || (pressing && press_outside) || focused || popup;
-    let before = kept.is_some_and(|kept| kept.pass + 1 == pass && kept.now);
-    ctx.data_mut(|data| data.insert_temp(id, Engaged { pass, now, before, press_outside }));
-    now || before
+    let last = kept.filter(|kept| kept.pass + 1 == pass);
+    let before = last.is_some_and(|last| last.now);
+    let press = press.filter(|_| pressing || last.is_some_and(|last| last.pressing));
+    let engaged = Engaged { pass, now, before, pressing, press, press_outside };
+    ctx.data_mut(|data| data.insert_temp(id, engaged));
+    engaged
+}
+
+/// What [`dock_engaged`] found in one pass, kept for the passes after it.
+#[derive(Clone, Copy, Default)]
+struct Engaged {
+    pass: u64,
+    /// The dock is engaged in this pass.
+    now: bool,
+    /// The dock was engaged in the pass before.
+    before: bool,
+    /// A press is held or ends in this pass.
+    pressing: bool,
+    /// Where the press held in this pass or the one before began.
+    press: Option<egui::Pos2>,
+    /// The last press began outside the canvas.
+    press_outside: bool,
+}
+
+impl Engaged {
+    /// Whether the user is at the dock in this pass or was in the last one.
+    fn any(self) -> bool {
+        self.now || self.before
+    }
+}
+
+/// Whether the user is at a popup that the docked tool rail `rail` did not open, as the font menu of the Properties
+/// panel: a popup is open, no modal layer is, every open popup hangs from a place outside the rail's column, and neither
+/// a press held in this pass or the one before nor the keyboard focus is in that column. A focused widget the last pass
+/// did not show has no rect to place it by, and counts as in the column.
+fn popup_away_from_rail(app: &VectorcraftApp, ctx: &egui::Context, rail: &str, engaged: Engaged) -> bool {
+    use craft::ui::runtime::overlay::{self, OpenFilter};
+    let Some(column) = column_rect(app, rail) else { return false };
+    let popups = overlay::open_popups(ctx);
+    !popups.is_empty()
+        && !overlay::any_open(ctx, OpenFilter::AnyModal)
+        && popups.iter().all(|(_, opener, _)| !opener.intersects(column))
+        && engaged.press.is_none_or(|press| !column.contains(press))
+        && ctx.memory(|memory| memory.focused()).is_none_or(|focused| ctx.read_response(focused).is_some_and(|r| !r.rect.intersects(column)))
 }
 
 /// The display-size button in the header of `panel`'s group: whether it is enabled and its tooltip's text.

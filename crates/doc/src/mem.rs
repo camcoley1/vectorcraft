@@ -100,6 +100,7 @@ impl Document {
         n += shared(&self.graphic_styles, &newer.graphic_styles, |g| {
             vec_bytes(g) + g.iter().map(|g: &GraphicStyle| g.name.capacity() + appearance_heap_bytes(&g.appearance)).sum::<usize>()
         });
+        n += shared(&self.materials, &newer.materials, |m| vec_bytes(m) + m.iter().map(crate::MaterialPreset::heap_bytes).sum::<usize>());
         let styles = |s: &Vec<TextStyleDef>| vec_bytes(s) + s.iter().map(|s| s.name.capacity() + map_bytes(&s.attrs)).sum::<usize>();
         n += shared(&self.char_styles, &newer.char_styles, styles);
         n += shared(&self.para_styles, &newer.para_styles, styles);
@@ -125,6 +126,9 @@ impl Document {
                             + s.inseparable.iter().map(String::capacity).sum::<usize>()
                     })
                     .sum::<usize>()
+        });
+        n += shared(&self.mojikumi_sets, &newer.mojikumi_sets, |sets| {
+            vec_bytes(sets) + sets.iter().map(crate::MojikumiSet::heap_bytes).sum::<usize>()
         });
         n += shared(&self.saved_selections, &newer.saved_selections, |s| {
             vec_bytes(s) + s.iter().map(|s: &SavedSelection| s.name.capacity() + vec_bytes(&s.objects)).sum::<usize>()
@@ -336,7 +340,7 @@ fn blend_spec_bytes(spec: &BlendSpec) -> usize {
                 vec_bytes(&pair.layout)
                     + vec_bytes(&pair.members)
                     + vec_bytes(&pair.contours)
-                    + pair.contours.iter().map(|m| vec_bytes(&m.parts)).sum::<usize>()
+                    + pair.contours.iter().map(|m| vec_bytes(&m.parts) + m.splits.iter().map(vec_bytes).sum::<usize>()).sum::<usize>()
             })
             .sum::<usize>()
 }
@@ -506,7 +510,8 @@ mod tests {
         let d = doc_with_rects(10);
         let copy = d.clone();
         // Only the document itself and its own lists: no node, no shared resource.
-        assert!(d.retained_bytes(&copy) < 2048, "{}", d.retained_bytes(&copy));
+        let own = size_of::<Document>() + ALLOC + ARC + d.lists_bytes() + d.resources_bytes(&d);
+        assert_eq!(d.retained_bytes(&copy), own);
         assert_eq!(d.retained_bytes(&d), 0);
     }
 
@@ -526,7 +531,11 @@ mod tests {
         let mut after = before.clone();
         let NodeKind::Blend { spec, .. } = &mut after.node_mut(id).unwrap().kind else { panic!("expected a blend") };
         assert!(!matches[0].members.is_empty());
-        assert!(!matches[0].contours[0].parts.is_empty());
+        assert!(matches[0].contours[0].splits.iter().any(|s| !s.is_empty()));
+        let spec_with = |matches| super::blend_spec_bytes(&BlendSpec { matches, ..BlendSpec::default() });
+        let mut unsplit = matches.clone();
+        unsplit[0].contours[0].splits = Default::default();
+        assert!(spec_with(matches.clone()) > spec_with(unsplit), "the splits are counted");
         spec.matches = matches;
         let (without, with) = before.retained_bytes_each(&after);
         assert!(with > without, "the stored matches own heap memory");

@@ -23,6 +23,7 @@ pub mod dimension;
 pub mod direct;
 pub mod distort;
 pub mod draw2;
+pub mod drawn;
 pub mod extra;
 pub mod guides;
 pub mod intertwine;
@@ -37,6 +38,7 @@ pub mod pathtype;
 pub mod pen;
 pub mod pie;
 pub mod place;
+pub mod plugin_tool;
 pub mod printtiling;
 pub mod quickpen;
 pub mod repeat_grid;
@@ -112,6 +114,10 @@ pub enum Overlay {
     Outlines { paths: std::sync::Arc<[BezPath]>, color: [u8; 3], revision: u64 },
     /// A line segment (smart guide, handle line).
     Line { a: Point, b: Point, color: [u8; 3], dashed: bool },
+    /// An insertion caret or its direction tick, drawn in the canvas theme and blinked by the canvas.
+    /// `at` is the caret's byte offset in the text: carets among overflowing text that is not shown
+    /// share one place and differ only there.
+    TextCaret { a: Point, b: Point, dashed: bool, at: usize },
     /// An anchor square: filled = selected.
     Anchor { p: Point, color: [u8; 3], filled: bool, size: f32 },
     /// A Curvature tool point, drawn as a circle; filled = the last touched point.
@@ -129,8 +135,10 @@ pub enum Overlay {
     /// A Distance Guides measurement: a line from `a` to `b` with a tick across each end, and
     /// `text` (its length) in a pill of `color` on its middle.
     Distance { a: Point, b: Point, text: String, color: [u8; 3] },
-    /// Translucent filled quad (text selection highlight), RGBA.
+    /// Translucent filled quad, RGBA.
     Highlight { quad: [Point; 4], color: [u8; 4] },
+    /// A quad over selected text, highlighted as the preferences ask: tinted, or with the colors under it inverted.
+    TextSelection { quad: [Point; 4] },
     /// A colour chip of fixed screen size (a gradient stop), RGBA; ringed when selected.
     Swatch { p: Point, color: [u8; 4], selected: bool },
     /// A hairline in a translucent colour (perspective gridlines), RGBA.
@@ -196,6 +204,12 @@ pub trait Tool: Send {
     fn mesh_point_selection(&self) -> Option<&meshedit::MeshPointSelection> {
         None
     }
+    /// Mesh point picks held for use or transfer, including picks held without selecting points.
+    fn held_mesh_points(&self) -> Option<&meshedit::MeshPointSelection> {
+        self.mesh_point_selection()
+    }
+    /// Replace the picked mesh points after a command renumbered some, during a drag too.
+    fn keep_mesh_points(&mut self, _picked: meshedit::MeshPointSelection) {}
     /// Move the pending selection restoration along with a Type or Eyedropper text range.
     fn replace_text_reselection(&mut self, _before: Option<DrawingSelection>) -> Option<DrawingSelection> {
         None
@@ -485,6 +499,7 @@ pub fn create(id: &str) -> Box<dyn Tool> {
             .or_else(|| objects_on_path::create(other))
             .or_else(|| touchtype::create(other))
             .or_else(|| addons::create(other))
+            .or_else(|| plugin_tool::create(other))
             .unwrap_or_else(|| Box::new(NoopTool(tool_info(other).map(|t| t.id).unwrap_or("selection")))),
     }
 }
@@ -578,6 +593,20 @@ pub(crate) mod testutil {
         (d, id)
     }
 
+    /// A closed triangle through (100, 100), (200, 130) and (140, 200), whose box is
+    /// [`doc_with_rect`]'s: its sides lie at 16.70°, 130.60° and 248.20° from the page's right
+    /// (y down), so a turn of -16.70°, -40.60° or -68.20° (or that plus a multiple of 90°) puts one
+    /// level.
+    pub fn doc_with_tilted_triangle() -> (Document, NodeId) {
+        let mut d = Document::new(500.0, 500.0);
+        let l = d.layers[0].id;
+        let id = d.alloc_id();
+        let corners = [Point::new(100.0, 100.0), Point::new(200.0, 130.0), Point::new(140.0, 200.0)];
+        let path = craft_geom::PathData::single(craft_geom::SubPath::polyline(&corners, true));
+        d.insert(Some(l), 0, Node::path(id, path, Appearance::default_art())).unwrap();
+        (d, id)
+    }
+
     /// Adds `path` to `d`'s first layer, on top, as a guide object (a path made into a guide).
     pub fn add_guide_object(d: &mut Document, path: craft_geom::PathData) -> NodeId {
         let (l, id) = (d.layers[0].id, d.alloc_id());
@@ -616,6 +645,29 @@ pub(crate) mod testutil {
         let m = vectorcraft_doc::hit::drawn_transform(d, key_id);
         assert!((m * Point::new(130.0, 100.0)).distance(Point::new(100.0, 130.0)) < 1e-6, "a quarter turn about (100, 100)");
         m
+    }
+
+    /// A group as a blend key drawn a quarter turn from where it is stored ([`add_turned_blend_key`]):
+    /// a one-patch gradient mesh at (70, 90)–(130, 110) and `count` paths, each a line across it from
+    /// x = 70 to x = 130 and a lone anchor at x = 80, the first of them at y = 90. A stored point
+    /// (x, y) is drawn at (200 - y, x). Returns the document, the group, the paths and the mesh.
+    pub fn doc_with_turned_rows(count: u32) -> (Document, NodeId, Vec<NodeId>, NodeId) {
+        use std::sync::Arc;
+        let mut d = Document::new(500.0, 500.0);
+        let (group, mesh) = (d.alloc_id(), d.alloc_id());
+        let rows: Vec<NodeId> = (0..count).map(|_| d.alloc_id()).collect();
+        let grid = vectorcraft_doc::live::GradientMesh::from_surface(1, 1, &|u, v| Point::new(70.0 + 60.0 * u, 90.0 + 20.0 * v), &|_, _| {
+            vectorcraft_color::Color::WHITE
+        });
+        let mut art = vec![Arc::new(Node::new(mesh, vectorcraft_doc::NodeKind::Mesh(grid)))];
+        art.extend(rows.iter().zip(0..).map(|(&id, i)| {
+            let y = 90.0 + 20.0 * f64::from(i) / f64::from(count);
+            let part = |xs: &[f64]| craft_geom::SubPath::polyline(&xs.iter().map(|&x| Point::new(x, y)).collect::<Vec<_>>(), false);
+            let path = craft_geom::PathData { subpaths: vec![part(&[70.0, 130.0]), part(&[80.0])] };
+            Arc::new(Node::path(id, path, Appearance::default_art()))
+        }));
+        add_turned_blend_key(&mut d, Node::group(group, art));
+        (d, group, rows, mesh)
     }
 
     /// Adds to `d`'s first layer, on top, page 1 of file `path` linked as a placed document, in the
@@ -893,11 +945,14 @@ pub(crate) mod testutil {
             paint: p,
             outline: false,
             smart_guides: true,
+            snap_size_reference: None,
+            snap_to_slices: false,
             guides: true,
             guides_visible: true,
             hide_templates: false,
             snap_to_grid: false,
             force_snap_to_grid: true,
+            prefer_snap_targets_over_grid: false,
             show_bbox: true,
             snap_to_pixel: false,
             pixel_snap: crate::PixelSnap::default(),
@@ -919,6 +974,7 @@ pub(crate) mod testutil {
             raster_sample: 1,
             preview_bounds: false,
             scale_strokes: false,
+            scale_symbol_art_strokes: false,
             glyph_bounds: false,
             preview_memo: None,
             unit: Unit::Points,
@@ -930,11 +986,14 @@ pub(crate) mod testutil {
             slices_locked: false,
             auto_add_delete: true,
             select_new_art: true,
+            scissors_cut_width_profile: false,
             select_width_edited_paths: false,
+            width_start_arrow: false,
             selection_tolerance: 3.0,
             anchor_size: 3,
             theme_handle_side: DEFAULT_THEME_HANDLE_SIDE,
             path_only: false,
+            painted_live_art_only: false,
             unfilled_interiors: false,
             type_path_only: false,
             double_click_isolate: true,
@@ -943,6 +1002,7 @@ pub(crate) mod testutil {
             select_behind: true,
             behind_armed: false,
             highlight_anchors: true,
+            highlight_nearest_scissors_cut: false,
             snap_tolerance: 2.0,
             handles_multiple: true,
             corner_widget_max_angle: 177.0,
@@ -955,12 +1015,16 @@ pub(crate) mod testutil {
             alignment_guides: true,
             anchor_path_labels: true,
             measurement_labels: true,
+            measure_curve_normals: false,
+            measure_curve_normal_divisions: 20,
             transform_tools_guides: true,
             spacing_guides: true,
             drawing_spacing_guides: false,
             distance_guides: true,
             rotation_angle_ticks: false,
+            rotation_level_guides: false,
             snap_to_last_location: false,
+            snap_scope: Default::default(),
             snapping_tolerance: 4.0,
             construction_angles: guides::construction_angles(guides::DEFAULT_CONSTRUCTION_ANGLES),
             type_path_angle_ticks: false,

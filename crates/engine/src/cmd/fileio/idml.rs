@@ -180,6 +180,9 @@ impl Caps {
     pub(crate) const DEFAULT: Caps = Caps { bytes: MAX_PACKAGE_BYTES, items: MAX_ITEMS, points: MAX_POINTS };
 }
 
+/// The IDML package mimetype (`document.formats` lists it).
+pub(super) const MIMETYPE: &str = craft_idml::MIMETYPE;
+
 /// Is `bytes` an IDML package (a ZIP whose first, stored entry is the IDML mimetype)?
 pub(super) fn is_idml(bytes: &[u8]) -> bool {
     craft_idml::is_idml(bytes)

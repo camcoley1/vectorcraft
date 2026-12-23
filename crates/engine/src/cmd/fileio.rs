@@ -41,6 +41,11 @@ mod encode;
 pub mod eps;
 mod export;
 mod freehand;
+#[cfg(any(not(target_arch = "wasm32"), feature = "idml"))]
+mod idml;
+/// Wasm builds without the `idml` feature: the format is listed and refused.
+#[cfg(all(target_arch = "wasm32", not(feature = "idml")))]
+#[path = "fileio/idml_off.rs"]
 mod idml;
 
 /// Maximum input accepted by the FreeHand reader, in bytes.
@@ -94,8 +99,8 @@ use serde_json::{Value, json};
 pub(crate) use action_batch::action_step;
 pub use action_batch::batch_overwrites_one_file;
 pub(crate) use batch::{
-    DISCARDED_PREVIEW, KEEP_NEW_ART_PAINTS, PREVIEW_KEPT_ART, PREVIEW_OUTPUT_ONLY, PREVIEW_OUTPUT_RECORDED, RESTORED_SELECTION,
-    checked_shape_trail_steps, draw_shape_trail, is_shape_trail, restores_selection, save_without_file, skipped_restoration,
+    DISCARDED_PREVIEW, KEEP_NEW_ART_PAINTS, PREVIEW_KEPT_ART, PREVIEW_OUTPUT_ONLY, PREVIEW_OUTPUT_RECORDED, REPEAT_COMMITTED_TRANSFORM,
+    RESTORED_SELECTION, checked_shape_trail_steps, draw_shape_trail, is_shape_trail, restores_selection, save_without_file, skipped_restoration,
 };
 pub use dxf::{UNSUPPORTED, Unsupported, unsupported, write_hint};
 pub use encode::{
@@ -104,7 +109,7 @@ pub use encode::{
 };
 pub(crate) use encode::{anti_alias, background, with_single_artboard};
 pub(crate) use export::{EXPORT_PARAMS, export_crop, isolated};
-pub use export::{expand_export_presets, export_doc, export_source, selection_doc, unused_option_notes};
+pub use export::{expand_export_presets, export_doc, export_source, for_format, selection_doc, unused_option_notes};
 pub(crate) use export::{include_artboard_fill, rasterize_band_fallback_over};
 pub(crate) use load::decode_native_file;
 use load::err;
@@ -123,7 +128,7 @@ pub use load::{losses_summary, lossy_source, overwrite_losses, source_overwrite_
 #[cfg(test)]
 pub(crate) use mesh3d::MAX_TEXTURE_PIXELS;
 pub use mesh3d::{DEFAULT_FORMAT_3D, FORMATS_3D, draws_textures, format_3d_label};
-pub(crate) use mesh3d::{TEXTURE_SIZE, TEXTURE_SIZES, TextureReads, image_maps, mesh_file_names, mesh_files, textures};
+pub(crate) use mesh3d::{TEXTURE_SIZE, TEXTURE_SIZES, TextureReads, image_maps, mesh_file_names, mesh_files_in, textures};
 pub use naming::{NameParts as FileNameParts, parse_date as parse_file_date, render as render_file_name, uses_clock as screen_name_uses_clock};
 #[cfg(test)]
 pub(crate) use native::preview_png;
@@ -195,6 +200,8 @@ pub use access::{
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests_readonly;
+#[cfg(any(unix, windows))]
+pub(crate) use access::naming_refused;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use access::{Placed, copy_new, file_metadata, hash_file_from_metadata, hash_read_allowed};
 pub(crate) use access::{
@@ -245,7 +252,7 @@ mod tests_cdr;
 mod tests_cmx;
 #[cfg(test)]
 mod tests_freehand;
-#[cfg(test)]
+#[cfg(all(test, any(not(target_arch = "wasm32"), feature = "idml")))]
 mod tests_idml;
 #[cfg(test)]
 mod tests_pdf;

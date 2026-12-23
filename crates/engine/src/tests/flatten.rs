@@ -878,6 +878,36 @@ fn outlined_type_keeps_its_underline() {
     assert!(b.y1 > 151.0, "{b:?}");
 }
 
+/// Where two flattened areas meet inside a pixel, no paper shows through: an area painted first, a
+/// flat color or the image of a conic gradient, reaches under the one painted over it. The art's
+/// outer edges stay where they are.
+#[test]
+fn flattened_areas_that_meet_inside_a_pixel_show_no_paper() {
+    let _settings = settings_lock();
+    for (kind, clip) in [("solid", true), ("conic", true), ("conic", false)] {
+        let what = format!("{kind}, clip {clip}");
+        let mut s = session();
+        let left = rect(&mut s, 20.0, 20.0, 80.5, 160.0, "#0000ff");
+        if kind == "conic" {
+            red_to_blue(&mut s, left, "conic");
+        }
+        let right = rect(&mut s, 100.5, 20.0, 79.5, 160.0, "#ff0000");
+        run(&mut s, "transparency.set", json!({"ids": [left, right], "opacity": 50}));
+        let (ids, vector, rasterized) = flatten(&mut s, json!({"ids": [left, right], "preset": "high", "clipComplexRegions": clip}));
+        assert_eq!((ids.len() as u64, vector + rasterized, rasterized), (1, 2, u64::from(kind == "conic")), "{what}");
+        let after = picture(&s);
+        // Red, blue and every mix of them have half of the paper's green at half opacity. Paper
+        // showing in the shared pixels would add to it.
+        for y in 30..170 {
+            let [_, green, _] = pixel(&after, Point::new(100.5, f64::from(y) + 0.5));
+            assert!(green.abs_diff(128) <= 4, "{what}: green {green} on the shared edge at row {y}");
+        }
+        for (x, y) in [(18.5, 100.5), (181.5, 100.5), (100.5, 18.5), (100.5, 181.5)] {
+            assert_eq!(pixel(&after, Point::new(x, y)), [255, 255, 255], "{what}: outside at {x}, {y}");
+        }
+    }
+}
+
 /// Flattening transparent type that runs over several lines gives a group per line, each holding
 /// that line's regions (#5252).
 #[test]
@@ -1385,6 +1415,31 @@ fn a_distorted_repeater_with_effects_of_its_own_keeps_its_boundary_effects() {
             assert!(changed(&live, &baked) < 0.005, "{what}: the baked copies moved ({})", changed(&live, &baked));
         }
     }
+}
+
+/// Flattening for EPS draws a distorted Repeater that did not fit in the export's allowance with
+/// its distortion, so the file needs no warning about it.
+#[test]
+fn flattening_for_eps_keeps_the_distortion_of_a_repeater_that_stays_live() {
+    let _settings = settings_lock();
+    let mut s = session();
+    let boundary = rect(&mut s, 0.0, 0.0, 100.0, 100.0, "#ffffff");
+    let art = rect(&mut s, 0.0, 0.0, 10.0, 10.0, "#ff0000");
+    run(&mut s, "effect.apply", json!({"ids": [boundary], "effect": "distort.transform", "params": {"moveH": 90}}));
+    run(&mut s, "object.repeater.make", json!({"ids": [boundary, art], "boundary": boundary, "distorted": true}));
+    let doc = s.doc().unwrap().doc.clone();
+    let page = Rect::new(0.0, 0.0, 200.0, 200.0);
+    let o = crate::cmd::flatten::FlattenOptions { preserve_alpha: false, ..Default::default() };
+    let flat = || crate::cmd::flatten::flatten_expanded_noting_in(&doc, &o, &[page]).unwrap().0;
+    let flat = vectorcraft_render::effects::with_repeater_allowance(0, flat).unwrap_or_else(|| panic!("the Repeater is flattened"));
+    let live = |l| vectorcraft_render::effects::holds_distorted_repeater(&flat, l, Default::default());
+    assert!(!flat.layers.iter().any(|l| live(l)), "no Repeater stays live");
+    let drawn = Renderer::new().render_region(&flat, page, 1.0, true);
+    let live = picture(&s);
+    let past_boundary = (0..200u32).flat_map(|y| (110..200u32).map(move |x| (x, y))).any(|(x, y)| live.pixel(x, y)[..3] != [255, 255, 255]);
+    assert!(past_boundary, "the distortion moves the copies past the boundary");
+    // The copies become an image, whose edges are sampled again here.
+    assert!(changed(&live, &drawn) < 0.05, "the flattened copies moved ({})", changed(&live, &drawn));
 }
 
 #[test]

@@ -56,6 +56,7 @@ use vectorcraft_doc::{ColorMode, Document, ImageBlob, Node, NodeId, NodeKind, Pl
 use vectorcraft_effects::stroke::{trims_inner_lobes, with_trim_inner_lobes};
 
 use super::paint_owner;
+use crate::meshedit::MeshPointSelection;
 use crate::params::color_json;
 use crate::{Action, Cursor, DrawingSelection, HoverTarget, Mods, Overlay, PointerEvent, PointerKind, Tool, ToolContext, ToolKey};
 
@@ -72,11 +73,13 @@ pub struct EyedropperTool {
     /// Image Trace > Ignore Color: the panel's opaque document/object/revision binding.
     image_trace_ignore_color: Option<Value>,
     /// The gradient mesh points the tool switched from had picked, each a mesh and a point index.
-    mesh_points: Vec<(NodeId, usize)>,
+    mesh_points: MeshPointSelection,
+    /// The points `meshPoints` was given, in its order; those in [`Self::mesh_points`] are still picked.
+    given_mesh_points: Vec<(NodeId, usize)>,
 }
 
 /// The point of each of `points` that a selected, editable gradient mesh in `cx` has.
-fn live_points<'a>(cx: &'a ToolContext, points: &'a [(NodeId, usize)]) -> impl Iterator<Item = (NodeId, Point)> + 'a {
+fn live_points<'a>(cx: &'a ToolContext, points: &'a MeshPointSelection) -> impl Iterator<Item = (NodeId, Point)> + 'a {
     let editable = cx.doc.editable();
     points.iter().filter(move |(id, _)| cx.selection.contains(*id) && editable(*id)).filter_map(|(id, index)| {
         let Some(NodeKind::Mesh(m)) = cx.doc.node(*id).map(|n| &n.kind) else { return None };
@@ -85,10 +88,11 @@ fn live_points<'a>(cx: &'a ToolContext, points: &'a [(NodeId, usize)]) -> impl I
 }
 
 /// The selected, editable gradient meshes in `cx` with one of `points` picked, in range, each once.
-fn picked_meshes(cx: &ToolContext, points: &[(NodeId, usize)]) -> Vec<NodeId> {
+fn picked_meshes(cx: &ToolContext, points: &MeshPointSelection) -> Vec<NodeId> {
     let mut ids: Vec<NodeId> = vec![];
+    // The point set is ordered by mesh ID, so its live points form contiguous runs.
     for (id, _) in live_points(cx, points) {
-        if !ids.contains(&id) {
+        if ids.last() != Some(&id) {
             ids.push(id);
         }
     }
@@ -119,7 +123,7 @@ pub fn paint_color_at(paint: &Paint, bounds: Option<craft_geom::Rect>, p: Point,
 
 /// The color settings `doc` draws its ink planes through when it is a CMYK document: its assigned
 /// profiles in place of the working spaces. `None` for an RGB document, which draws display colors.
-fn doc_inks(doc: &Document) -> Option<Arc<Cms>> {
+pub(super) fn doc_inks(doc: &Document) -> Option<Arc<Cms>> {
     let profiles = &doc.color_profiles;
     (doc.color_mode == ColorMode::Cmyk).then(|| cms::for_document(profiles.rgb.as_deref(), profiles.cmyk.as_deref()))
 }
@@ -762,14 +766,14 @@ fn paint_sample(s: &mut Sampler, levels: &mut [Option<Document>], n: &Node, on_s
     let fill_none = n.proxy_paint_only(false, None).is_none_or(Paint::is_none);
     let stroke = on_stroke || fill_none;
     // Type takes its paint from its characters, and a colorized object from its colorize paint.
-    let items: Vec<usize> = n.appearance.items.iter().enumerate().filter(|(_, it)| it.is_fill() != stroke).map(|(i, _)| i).collect();
-    if items.is_empty() || matches!(n.kind, NodeKind::Text(_)) || (!stroke && n.extras().colorize.is_some()) {
+    let mut items = n.appearance.items.iter().enumerate().filter(|(_, it)| it.is_fill() != stroke).peekable();
+    if items.peek().is_none() || matches!(n.kind, NodeKind::Text(_)) || (!stroke && n.extras().colorize.is_some()) {
         return proxy_color(s, levels, n, stroke, None, p);
     }
     // The visible fills (or strokes) from the top: where one leaves a gap, the next shows. Of a
     // path's strokes, only the ones that reach `p` count, when any does (a click within the hit
     // tolerance of a stroke may reach none).
-    let mut visible: Vec<usize> = items.into_iter().filter(|&i| n.appearance.items.get(i).is_some_and(|it| it.visible())).collect();
+    let mut visible: Vec<usize> = items.filter_map(|(i, it)| it.visible().then_some(i)).collect();
     // With at most one visible stroke, reach testing cannot change which paint is sampled.
     // Avoid rebuilding a long path just to keep that same stroke in the list.
     if stroke
@@ -814,7 +818,14 @@ fn paint_color(s: &mut Sampler, levels: &mut [Option<Document>], paint: &Paint, 
         return pattern_color_at(s, levels, pattern, to_doc * *xf, p);
     }
     let p = if to_doc.determinant().abs() > 1e-12 { to_doc.inverse() * p } else { p };
-    paint_color_at(paint, Some(bounds), p, doc_inks(s.doc).as_deref())
+    // Two spot inks side by side in a gradient print over each other, separated by the settings
+    // the document's ink planes are drawn through.
+    let settings = doc_inks(s.doc);
+    let shown = match &settings {
+        Some(cms) => cms::with_active(cms.clone(), || vectorcraft_doc::inks::shown_paint(s.doc, paint)),
+        None => vectorcraft_doc::inks::shown_paint(s.doc, paint),
+    };
+    paint_color_at(&shown, Some(bounds), p, settings.as_deref())
 }
 
 /// The color pattern `name`, placed in the document by `xf`, shows at `p`: the color of the
@@ -1081,11 +1092,20 @@ impl Tool for EyedropperTool {
                 o.insert("imageTraceIgnoreColor".into(), binding.clone());
             }
             if !self.mesh_points.is_empty() {
-                let points: Vec<Value> = self.mesh_points.iter().map(|(id, index)| json!({"id": id.0, "index": index})).collect();
+                let given = self.given_mesh_points.iter().filter(|point| self.mesh_points.contains(point));
+                let points: Vec<Value> = given.map(|(id, index)| json!({"id": id.0, "index": index})).collect();
                 o.insert("meshPoints".into(), Value::Array(points));
             }
         }
         options
+    }
+    fn held_mesh_points(&self) -> Option<&MeshPointSelection> {
+        Some(&self.mesh_points)
+    }
+    fn keep_mesh_points(&mut self, picked: MeshPointSelection) {
+        let given: HashSet<_> = self.given_mesh_points.iter().copied().collect();
+        self.given_mesh_points.extend(picked.iter().filter(|point| !given.contains(*point)).copied());
+        self.mesh_points = picked;
     }
     fn replace_text_reselection(&mut self, before: Option<DrawingSelection>) -> Option<DrawingSelection> {
         self.text_selection.replace_text_reselection(before)
@@ -1109,7 +1129,10 @@ impl Tool for EyedropperTool {
             }
             "brushKeyColor" => self.brush_key_color = value.as_bool().unwrap_or(false),
             "imageTraceIgnoreColor" => self.image_trace_ignore_color = (!value.is_null()).then(|| value.clone()),
-            "meshPoints" => self.mesh_points = crate::meshedit::points_of(value),
+            "meshPoints" => {
+                self.given_mesh_points = crate::meshedit::points_of(value);
+                self.mesh_points = Arc::new(self.given_mesh_points.iter().copied().collect());
+            }
             "textSelection" => self.text_selection.set_option(key, value),
             _ => {}
         }
@@ -1405,11 +1428,38 @@ mod tests {
         let a = t.pointer(&cx(&locked, &s, &p), &PointerEvent::new(PointerKind::Down, 325.0, 125.0));
         assert_eq!(a, copy, "a locked mesh");
         assert!(t.overlays(&cx(&locked, &s, &p)).is_empty());
+        // The points keep the order they were given in, without those that were unpicked since.
+        t.set_option("meshPoints", &json!([{"id": mesh.0, "index": 3}, {"id": mesh.0, "index": 0}, {"id": mesh.0, "index": 1}]));
+        t.keep_mesh_points(Arc::new([(mesh, 1), (mesh, 3)].into()));
+        assert_eq!(t.options()["meshPoints"], json!([{"id": mesh.0, "index": 3}, {"id": mesh.0, "index": 1}]));
+        t.keep_mesh_points(Arc::new([(mesh, 0), (mesh, 1), (mesh, 2), (mesh, 3)].into()));
+        assert_eq!(
+            t.options()["meshPoints"],
+            json!([{"id": mesh.0, "index": 3}, {"id": mesh.0, "index": 0}, {"id": mesh.0, "index": 1}, {"id": mesh.0, "index": 2}])
+        );
         t.set_option("meshPoints", &json!([{"id": mesh.0, "index": 4}]));
         assert_eq!(click(&mut t, &s, Mods::default()), copy, "a point the mesh does not have");
         t.set_option("meshPoints", &json!([]));
         assert!(t.options().get("meshPoints").is_none());
         assert_eq!(click(&mut t, &s, Mods::default()), copy);
+        t.keep_mesh_points(Arc::new([(mesh, 1), (mesh, 3)].into()));
+        assert_eq!(t.options()["meshPoints"], json!([{"id": mesh.0, "index": 1}, {"id": mesh.0, "index": 3}]));
+    }
+
+    #[test]
+    fn picked_meshes_follow_point_set_order_with_one_id_per_mesh() {
+        use vectorcraft_doc::{Document, GradientMesh};
+        let mut d = Document::new(500.0, 500.0);
+        let layer = d.layers[0].id;
+        let [a, b, c] = std::array::from_fn(|_| d.alloc_id());
+        for id in [a, b, c] {
+            let grid = GradientMesh::from_surface(1, 1, &|u, v| Point::new(100.0 + 100.0 * u, 100.0 + 100.0 * v), &|_, _| Color::WHITE);
+            d.insert(Some(layer), usize::MAX, Node::new(id, NodeKind::Mesh(grid))).unwrap();
+        }
+        let mut s = Selection::default();
+        s.set([c, b, a]);
+        let points = Arc::new([(c, 0), (a, 1), (a, 3), (b, 4), (c, 2)].into());
+        assert_eq!(picked_meshes(&cx(&d, &s, &paint()), &points), [a, c]);
     }
 
     /// On a clip group's mask edge, where the art it clips lies over it, the eyedropper copies the
@@ -3664,6 +3714,33 @@ mod tests {
         let inked = at(ColorMode::Cmyk);
         assert!(inked.model() == cms::Model::Cmyk && same_inks(inked.to_cmyk(), [0.75, 0.25, 0.0, 0.05]), "{inked:?}");
         assert_eq!(at(ColorMode::Rgb).model(), cms::Model::Rgb);
+    }
+
+    /// Between two spot inks a gradient gives the color of the inks printed over each other, as
+    /// the canvas draws it: display colors in an RGB document, inks in a CMYK one.
+    #[test]
+    fn a_gradient_between_two_spot_inks_samples_their_overprint() {
+        use vectorcraft_color::{Gradient, GradientGeom, GradientKind, GradientPaint, GradientStop, Swatch};
+        use vectorcraft_doc::ColorMode;
+        let (s, p) = (Selection::default(), paint());
+        let sampled = |mode, colors: [Color; 2]| {
+            let (mut d, id) = doc_with_rect();
+            d.color_mode = mode;
+            let stops = ["Warm", "Cool"].into_iter().zip(colors).zip([0.0, 1.0]).map(|((name, color), at)| {
+                d.swatches.push(Swatch { name: name.into(), paint: Paint::solid(color), global: true, spot: true });
+                GradientStop { swatch: Some(name.into()), ..GradientStop::new(at, color) }
+            });
+            let mut g = GradientPaint::new(Gradient::new(GradientKind::Linear, stops.collect()));
+            g.geom = Some(GradientGeom { start: Point::new(100.0, 150.0), end: Point::new(200.0, 150.0), aspect: 1.0, focal: None });
+            d.node_mut(id).unwrap().appearance.set_fill(Paint::Gradient(Box::new(g)));
+            sample_color_at(&cx(&d, &s, &p), Point::new(150.0, 150.0)).unwrap_or_else(|| panic!("a color"))
+        };
+        let [r, g, b] = sampled(ColorMode::Rgb, [Color::rgb(1.0, 0.3, 0.0), Color::BLACK]).to_rgb();
+        assert!((r - 0.5).abs() < 0.005 && (g - 0.325).abs() < 0.005 && (b - 0.25).abs() < 0.005, "red {r}, green {g}, blue {b}");
+        let Color::Cmyk { m, y, .. } = sampled(ColorMode::Cmyk, [Color::cmyk(0.0, 0.6, 1.0, 0.0), Color::cmyk(0.0, 1.0, 0.4, 0.0)]) else {
+            panic!("a CMYK document gives inks")
+        };
+        assert!((m - 0.65).abs() < 0.005 && (y - 0.6).abs() < 0.005, "magenta {m}, yellow {y}");
     }
 
     /// A radial gradient in a CMYK document mixes as inks along its radius too.

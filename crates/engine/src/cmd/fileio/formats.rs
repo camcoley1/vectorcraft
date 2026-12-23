@@ -620,7 +620,7 @@ pub const FORMATS: &[Format] = &[
     reader("dwt", "DWG Template", &["dwt"], "image/vnd.dwg", false),
     // IDML page-layout packages, read by `idml`: pages as artboards, shapes, groups, layers and
     // solid colours with their swatches; the rest is listed in the warnings. Never written.
-    reader("idml", "IDML", &["idml"], craft_idml::MIMETYPE, false),
+    reader("idml", "IDML", &["idml"], super::idml::MIMETYPE, false),
     // Lottie (Bodymovin JSON), written by `lottie`: one artboard as a one-frame composition, what
     // it can't hold in the warnings. Never read.
     Format {

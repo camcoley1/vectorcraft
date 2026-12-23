@@ -9,7 +9,7 @@ description = "VectorCraft engine: sessions, history, selection, the command reg
 workspace = true
 
 [features]
-default = ["bundled-fonts", "heif", "craft-objects", "lottie"]
+default = ["bundled-fonts", "heif", "craft-objects", "material-archives", "lottie", "idml"]
 # The fonts vectorcraft-text bundles (see its `bundled-fonts`). Embedders that supply every font at
 # run time (`vectorcraft_text::FontDb::add_font`) build with `default-features = false`.
 bundled-fonts = ["vectorcraft-text/bundled-fonts"]
@@ -26,6 +26,15 @@ craft-objects = ["dep:craft-objects", "dep:md-5"]
 # zip picks getrandom's wasm source, so, as `craft-objects`, the feature belongs to the apps:
 # vectorcraft-ui-egui turns it on. Without it the format is listed and refused.
 lottie = ["dep:craft-lottie"]
+# The upstream ZIP writer selects the browser random source on wasm32. Native archives remain
+# available in all engine builds; the browser-facing apps opt in on wasm, while an engine-only
+# embedder can supply its own randomness backend and use non-archive material formats.
+material-archives = ["dep:craft-zip"]
+# IDML import (`cmd::fileio::idml`) in wasm builds. craft-idml reads the ZIP container through
+# craft-zip, which picks getrandom's browser source on wasm, so there the feature belongs to the
+# apps (vectorcraft-ui-egui turns it on); native builds always read IDML. Without it on wasm the
+# format is listed and refused.
+idml = ["dep:craft-idml"]
 
 [dependencies]
 craft-codepage = { workspace = true }
@@ -33,8 +42,17 @@ craft-codepage = { workspace = true }
 craft-docpath = { workspace = true }
 craft-font-store = { workspace = true }
 craft-font-features = { workspace = true }
+craft-font-cff2 = { workspace = true }
+craft-font-cmap = { workspace = true }
+craft-font-color = { workspace = true }
+craft-font-metrics = { workspace = true }
 craft-proof = { workspace = true }
 craft-geom = { workspace = true }
+craft-texture = { workspace = true }
+craft-materialx = { workspace = true }
+craft-mesh = { workspace = true }
+craft-mesh-ops = { workspace = true }
+craft-pbr = { workspace = true, features = ["mesh", "materialx"] }
 craft-objects = { workspace = true, optional = true }
 write-fonts = "0.48.1"
 brotli = { version = "9.1", default-features = false, features = ["std"] }
@@ -67,8 +85,6 @@ vectorcraft-plugins = { workspace = true }
 vectorcraft-affinity = { workspace = true }
 vectorcraft-freehand = { workspace = true }
 craft-cdr = { workspace = true }
-# IDML packages opened and placed (cmd/fileio/idml.rs).
-craft-idml = { workspace = true }
 # `.pcraft` documents opened and placed as images (cmd/fileio/pcraftread.rs).
 craft-doc = { workspace = true }
 vectorcraft-scriptcheck = { workspace = true }
@@ -123,11 +139,21 @@ same-file = "1.0.6"
 # Credential Manager, the system key store of grant_keys.rs on Windows (see keyring-core below).
 windows-native-keyring-store = "1.1"
 
-# The tiles of a HEIC photo decode in parallel on native; wasm stays single-threaded.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+craft-zip = { workspace = true, optional = true }
+# IDML packages opened and placed (cmd/fileio/idml.rs), with the `idml` feature.
+craft-idml = { workspace = true, optional = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# IDML packages opened and placed (cmd/fileio/idml.rs).
+craft-idml = { workspace = true }
+# `lenient` reads the plug-in archives of cmd/plugin.rs, with each entry's Unix file type.
+craft-zip = { workspace = true, features = ["lenient"] }
+# The tiles of a HEIC photo decode in parallel on native; wasm stays single-threaded.
 heic-rs = { version = "=0.1.4", default-features = false, features = ["std", "parallel"], optional = true }
 rayon = { version = "1.12", optional = true }
 craft-font-catalog = { workspace = true }
+craft-material-source = { workspace = true, features = ["net"] }
 # The MAC that `grants.json` carries (grant_keys.rs) and the random key it is made with, which the
 # user's key store keeps: Keychain on macOS, Credential Manager on Windows, the Secret Service on
 # Linux. All MIT OR Apache-2.0.

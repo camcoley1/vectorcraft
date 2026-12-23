@@ -117,12 +117,25 @@ pub struct BlendSpec {
     /// key centers. Replace Spine gives it one.
     #[serde(default, rename = "noSpine", skip_serializing_if = "is_false", deserialize_with = "lenient_bool")]
     pub no_spine: bool,
+    /// Fill to Stroke as Rings: between a closed key with only a fill and a closed key with only a
+    /// stroke, each step draws no fill and an inside stroke whose weight goes from filling the
+    /// step to the part of the stroke key's stroke inside its path
+    /// ([`crate::blend::Lerp::with_rings`]). Off: the steps keep the fill and grow or hide the
+    /// stroke.
+    #[serde(default, rename = "rings", skip_serializing_if = "is_false", deserialize_with = "lenient_bool")]
+    pub rings: bool,
     /// Per pair of neighboring keys, how their closed contours were matched when the blend was
     /// made ([`crate::blend::blend_matches`]). A match is used while the pair keeps its contour
     /// layout and member order, and the match keeps its drawn winding, normalization, and fold.
     /// Missing or outdated matches are worked out when the blend is drawn.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_matches")]
     pub matches: Vec<BlendPairMatches>,
+    /// Source color differences for a temporary separation plate. Set before the keys are recolored.
+    #[serde(skip)]
+    pub plate_color_distances: Vec<Option<f64>>,
+    /// Composite keys for measuring Smooth Color after separation changes strokes and fills.
+    #[serde(skip)]
+    pub plate_source_keys: Vec<Arc<Node>>,
 }
 
 impl BlendSpec {
@@ -228,7 +241,7 @@ impl Node {
 }
 
 /// How the closed contours of two neighboring keys were matched.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BlendPairMatches {
     /// The two keys, in blend order. These IDs identify the pair when the blend has unique nonzero
     /// key IDs. Generated copies with ambiguous IDs can use a complete match list in pair order.
@@ -246,15 +259,39 @@ pub struct BlendPairMatches {
     pub contours: Vec<BlendMatch>,
 }
 
+impl BlendPairMatches {
+    /// Whether two matches of a pair of keys draw the same steps: they are equal, except that
+    /// their splits may differ by a rounding error.
+    pub fn same_steps(&self, other: &Self) -> bool {
+        let whole = |pair: &Self| Self {
+            contours: pair.contours.iter().map(|m| BlendMatch { splits: Default::default(), ..m.clone() }).collect(),
+            ..pair.clone()
+        };
+        let same = |a: &[BlendSplit], b: &[BlendSplit]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.segment == y.segment && (x.at - y.at).abs() <= 1e-6)
+        };
+        whole(self) == whole(other) && self.contours.iter().zip(&other.contours).all(|(m, o)| m.splits.iter().zip(&o.splits).all(|(a, b)| same(a, b)))
+    }
+}
+
+/// A place where a closed contour is split to gain an anchor.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BlendSplit {
+    /// The segment of the contour before it is split, counted from the anchor it starts from.
+    pub segment: u32,
+    /// The parameter on that segment, from 0 to 1.
+    pub at: f64,
+}
+
 /// How one closed contour of a key was matched to the paired contour of the next key.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BlendMatch {
     /// Which pair of contours of the two keys this is, counting every pair the keys' contours
     /// form, in the order they pair.
     pub contour: u32,
     /// The anchor of each contour picked as the blend's start ([`BlendSpec::starts`]), counted in
-    /// that contour. A contour pair with a picked start keeps `start` 0, and `parts` lists its
-    /// segments from the picked anchor on.
+    /// that contour. A contour pair with a picked start keeps `start` 0, and `parts` and `splits`
+    /// count its segments from the picked anchor on.
     #[serde(default, skip_serializing_if = "none_picked")]
     pub picked: [Option<u32>; 2],
     /// The anchor counts after any open contour was folded, before resampling.
@@ -274,9 +311,16 @@ pub struct BlendMatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fold: Option<BlendFold>,
     /// For the contour with fewer anchors, how many parts each of its segments was split into to
-    /// gain them, in segment order. Empty when the counts are equal.
+    /// gain them, in segment order. Empty when the counts are equal or the contours were matched
+    /// by position ([`Self::splits`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<u32>,
+    /// Where each of two closed contours with different anchor counts was split so that both have
+    /// the same count, in order along the contour. Files written before contours were matched by
+    /// position have none, and their contours are matched again. Empty when the counts are equal
+    /// or a contour was folded.
+    #[serde(default, skip_serializing_if = "no_splits")]
+    pub splits: [Vec<BlendSplit>; 2],
 }
 
 /// Which open contour was folded to pair with a closed contour.
@@ -347,6 +391,9 @@ pub struct BlendDefaults {
     /// Create Spine (`object.blend.createSpine`).
     #[serde(default, rename = "createSpine", skip_serializing_if = "is_auto", deserialize_with = "spine_mode")]
     pub create_spine: BlendSpineMode,
+    /// Fill to Stroke as Rings ([`BlendSpec::rings`]) for new blends.
+    #[serde(default, rename = "rings", skip_serializing_if = "is_false", deserialize_with = "lenient_bool")]
+    pub rings: bool,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -355,6 +402,10 @@ fn is_false(v: &bool) -> bool {
 
 fn none_picked(v: &[Option<u32>; 2]) -> bool {
     v.iter().all(Option::is_none)
+}
+
+fn no_splits(v: &[Vec<BlendSplit>; 2]) -> bool {
+    v.iter().all(Vec::is_empty)
 }
 
 fn is_auto(v: &BlendSpineMode) -> bool {

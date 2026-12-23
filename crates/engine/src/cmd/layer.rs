@@ -531,10 +531,7 @@ fn target_range(s: &mut Session, p: &Value, mut ids: Vec<NodeId>) -> Result<Valu
     Ok(json!({ "range": ids.iter().map(|i| i.0).collect::<Vec<_>>(), "selected": st.selection.objects.iter().map(|i| i.0).collect::<Vec<_>>() }))
 }
 
-/// The Layers panel's clipping mask button: the top object of a layer (or group) clips the rest,
-/// or the clipping mask is released.
-fn clip_toggle(s: &mut Session, p: &Value) -> Result<Value> {
-    let st = s.doc()?;
+fn default_clip_target(st: &crate::DocState) -> Option<NodeId> {
     let container = |id: &NodeId| st.doc.node(*id).is_some_and(|n| matches!(n.kind, NodeKind::Group { .. } | NodeKind::Layer { .. }));
     let row = match st.highlighted_rows().as_slice() {
         [id] if container(id) => Some(*id),
@@ -544,12 +541,31 @@ fn clip_toggle(s: &mut Session, p: &Value) -> Result<Value> {
         [id] if matches!(st.doc.node(*id).map(|n| &n.kind), Some(NodeKind::Group { .. })) => Some(*id),
         _ => None,
     };
+    row.or(group).or(st.current_layer())
+}
+
+fn top_clip_object(n: &Node) -> Option<&Node> {
+    n.children()?.iter().rev().find(|c| !c.is_ruler_guide()).map(Arc::as_ref)
+}
+
+/// Whether the Layers panel can make or release a clipping mask on its current target.
+pub fn can_toggle_layer_clip(st: &crate::DocState) -> bool {
+    default_clip_target(st).and_then(|id| st.doc.node(id)).is_some_and(|n| {
+        matches!(n.kind, NodeKind::Layer { .. } | NodeKind::Group { .. })
+            && (n.clips() || (n.extras().shaper.is_none() && top_clip_object(n).is_some_and(super::object::is_clipping_path_kind)))
+    })
+}
+
+/// The Layers panel's clipping mask button: the top object of a layer (or group) clips the rest,
+/// or the clipping mask is released.
+fn clip_toggle(s: &mut Session, p: &Value) -> Result<Value> {
+    let st = s.doc()?;
     // An `id` given is used as given: one that isn't an object id fails (#785).
     let given = match crate::cmd::given(p, "id") {
         Some(v) => Some(checked_id(s, v, "layer.clippingMask.toggle")?),
         None => None,
     };
-    let id = given.or(row).or(group).or(st.current_layer()).ok_or_else(|| bad("layer.clippingMask.toggle", "no layer"))?;
+    let id = given.or_else(|| default_clip_target(st)).ok_or_else(|| bad("layer.clippingMask.toggle", "no layer"))?;
     // A Shaper group keeps its source art first; a clipping path there would replace it. The
     // check comes before the edit so that a refused call leaves any typing as it is.
     if st.doc.node(id).is_some_and(|n| !n.clips() && n.extras().shaper.is_some()) {
@@ -565,11 +581,7 @@ fn clip_toggle(s: &mut Session, p: &Value) -> Result<Value> {
             return Ok(false);
         }
         // The topmost object: a layer's ruler guides above its art do not clip.
-        let top = n
-            .children()
-            .and_then(|c| c.iter().rev().find(|c| !c.is_ruler_guide()))
-            .map(|c| c.id)
-            .ok_or_else(|| EngineError::Other("the layer has no objects to clip by".into()))?;
+        let top = top_clip_object(n).map(|c| c.id).ok_or_else(|| EngineError::Other("the layer has no objects to clip by".into()))?;
         super::object::make_clipping_path(d, top)?;
         d.move_node(top, Some(id), 0)?;
         if let Some(n) = d.node_mut(id) {
@@ -802,11 +814,13 @@ fn collect(s: &mut Session, p: &Value) -> Result<Value> {
                 layer
             })?;
         } else {
-            let rows = d.remove_many(&ids)?;
-            if let Some(ch) = layer.children_mut() {
-                *ch = rows;
-            }
-            d.insert(holder, usize::MAX, layer)?;
+            d.keep_template_sources(&ids, |d| {
+                let rows = d.remove_many(&ids)?;
+                if let Some(ch) = layer.children_mut() {
+                    *ch = rows;
+                }
+                d.insert(holder, usize::MAX, layer)
+            })?;
         }
         sel.prune(d);
         sel.deselect_uneditable(d);
@@ -987,41 +1001,46 @@ fn move_rows(s: &mut Session, p: &Value) -> Result<Value> {
     let from: std::collections::HashMap<NodeId, Option<NodeId>> = ids.iter().map(|i| (*i, d.parent_of(*i))).collect();
     let left = if copy { vec![] } else { super::intertwine::groups_of(d, &ids) };
     let moved = s.edit(label, |d, sel| {
-        let nodes = if copy {
-            let mut nodes = vec![];
-            for id in &ids {
-                let n = d.node(*id).cloned().ok_or(EngineError::NoNode(*id))?;
-                // A copied layer's ruler guides are copied with it.
-                nodes.push(Arc::new(d.reid(&n)));
+        // A copy takes nothing from where it is.
+        let taken: &[NodeId] = if copy { &[] } else { &ids };
+        let out = d.keep_template_sources(taken, |d| -> Result<Vec<NodeId>> {
+            let nodes = if copy {
+                let mut nodes = vec![];
+                for id in &ids {
+                    let n = d.node(*id).cloned().ok_or(EngineError::NoNode(*id))?;
+                    // A copied layer's ruler guides are copied with it.
+                    nodes.push(Arc::new(d.reid(&n)));
+                }
+                nodes
+            } else {
+                d.remove_many(&ids)?
+            };
+            let count = d.children(parent).map_or(0, Vec::len);
+            let mut index = match anchor {
+                None => count,
+                Some(a) => {
+                    let (_, i, _) = d.position(a).ok_or(EngineError::NoNode(a))?;
+                    if place == Place::Above { i + 1 } else { i }
+                }
+            };
+            // The clipping path stays at the bottom of a clip group or a clipping layer.
+            if count > 0 && parent.and_then(|p| d.node(p)).is_some_and(Node::clips) {
+                index = index.max(1);
             }
-            nodes
-        } else {
-            d.remove_many(&ids)?
-        };
-        let count = d.children(parent).map_or(0, Vec::len);
-        let mut index = match anchor {
-            None => count,
-            Some(a) => {
-                let (_, i, _) = d.position(a).ok_or(EngineError::NoNode(a))?;
-                if place == Place::Above { i + 1 } else { i }
+            let out: Vec<NodeId> = nodes.iter().map(|n| n.id).collect();
+            let ch = d.children_mut(parent)?;
+            let index = index.min(ch.len());
+            ch.splice(index..index, nodes);
+            // A layer's ruler guides stay above its art, each in the order it now has.
+            ch.sort_by_key(|c| c.is_ruler_guide());
+            // Copied type whose layout caches `reid` dropped has them again.
+            if copy {
+                super::typecmd::refresh_bounds_of(d, &out);
             }
-        };
-        // The clipping path stays at the bottom of a clip group or a clipping layer.
-        if count > 0 && parent.and_then(|p| d.node(p)).is_some_and(Node::clips) {
-            index = index.max(1);
-        }
-        let out: Vec<NodeId> = nodes.iter().map(|n| n.id).collect();
-        let ch = d.children_mut(parent)?;
-        let index = index.min(ch.len());
-        ch.splice(index..index, nodes);
-        // A layer's ruler guides stay above its art, each in the order it now has.
-        ch.sort_by_key(|c| c.is_ruler_guide());
-        // Copied type whose layout caches `reid` dropped has them again.
-        if copy {
-            super::typecmd::refresh_bounds_of(d, &out);
-        }
-        let placed: Vec<(NodeId, Option<NodeId>)> = out.iter().map(|o| (*o, from.get(o).copied().flatten())).collect();
-        super::intertwine::settle_members(d, &placed, &left)?;
+            let placed: Vec<(NodeId, Option<NodeId>)> = out.iter().map(|o| (*o, from.get(o).copied().flatten())).collect();
+            super::intertwine::settle_members(d, &placed, &left)?;
+            Ok(out)
+        })?;
         let out = live_paint.finish(d, sel, &out)?;
         sel.prune(d);
         sel.deselect_uneditable(d);
@@ -1085,7 +1104,7 @@ fn move_node(s: &mut Session, p: &Value) -> Result<Value> {
     let label = if live_paint.joins() { "Merge Live Paint" } else { "Reorder" };
     let left = super::intertwine::groups_of(d, &[id]);
     s.edit(label, |d, sel| {
-        d.move_node(id, parent, index)?;
+        d.keep_template_sources(&[id], |d| d.move_node(id, parent, index))?;
         if let Some((c, appearance)) = paint
             && let Some(n) = d.node_mut(c)
         {
@@ -1578,9 +1597,10 @@ fn rect_map(from: Rect, to: Rect) -> Option<Affine> {
 
 /// Each artboard of `index` or `indices` (default: the first) fits the art on it that exports
 /// draw ([`vectorcraft_render::encode::art_bounds_on`]): hidden objects and layers, guides and
-/// template layers don't count. An artboard with no art on it, or a locked one, stays as it is,
-/// and the command fails when every one it names is locked or none has art. The fits are one undo
-/// step named Artboard Options.
+/// template layers don't count, nor do template sublayers in the Pathfinder effect of the layer that
+/// holds them or in the effects of a clipping one. An artboard with no art on it, or a locked one,
+/// stays as it is, and the command fails when every one it names is locked or none has art. The fits
+/// are one undo step named Artboard Options.
 fn artboard_fit_art(s: &mut Session, p: &Value) -> Result<Value> {
     let d = &s.doc()?.doc;
     let indices =
@@ -1592,13 +1612,15 @@ fn artboard_fit_art(s: &mut Session, p: &Value) -> Result<Value> {
     let mut fits = vec![];
     // One renderer measures every artboard: each 3D solid is built once.
     let mut renderer = vectorcraft_render::Renderer::new();
+    let art = d.without_template_sublayers();
     for i in unlocked {
-        let was = d.artboards.get(i).map(|a| a.rect).ok_or_else(|| EngineError::Other("no such artboard".into()))?;
-        if let Some(b) = renderer.art_bounds_on(d, was) {
+        let was = art.artboards.get(i).map(|a| a.rect).ok_or_else(|| EngineError::Other("no such artboard".into()))?;
+        if let Some(b) = renderer.art_bounds_on(&art, was) {
             // At least 1 pt a side, as `rect_from` makes Artboard Options' sizes.
             fits.push((i, was, Rect::new(b.x0, b.y0, b.x0 + b.width().max(1.0), b.y0 + b.height().max(1.0))));
         }
     }
+    drop(art);
     if fits.is_empty() {
         return Err(EngineError::Other("no artwork".into()));
     }
