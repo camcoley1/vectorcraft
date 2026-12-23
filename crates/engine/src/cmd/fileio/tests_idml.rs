@@ -1310,7 +1310,7 @@ fn many_items_on_a_long_chain_of_large_object_styles_open_in_reasonable_work() {
         if i == 0 {
             s = s.with_attr("FillColor", "Color/Black").with_attr("StrokeColor", "Color/Black").with_attr("StrokeWeight", "5");
         }
-        let based = if i == 0 { vec![] } else { vec![craft_idml::prop("BasedOn", "object", &format!("ObjectStyle/o{}", i - 1))] };
+        let based = if i == 0 { vec![] } else { vec![craft_idml::prop("BasedOn", "object", format!("ObjectStyle/o{}", i - 1))] };
         p.object_styles.push(with_props(s, based));
     }
     let (doc, _) = import(&p.bytes());
